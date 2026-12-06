@@ -12,7 +12,8 @@
 //   MODES, config
 //
 // card: { game, name, setCode?, setName?, number?, foil?, language?, ... }
-//   game: "mtg" | "pokemon" | "yugioh" | <andere>  -> bei anderen: null (Fallback card.webPrices)
+//   game: "mtg" | "pokemon" | "yugioh" -> Live-APIs; andere (lorcana, onepiece, fab, …) -> tägliche
+//   Preisdateien unter ../data/preise/ (tools/preise-sync.mjs). Ohne Treffer: null (Fallback card.webPrices)
 //
 // ANNAHMEN (bewusst einfach gehalten, siehe README.md):
 //  - Alle Preise sind Referenzpreise für "Near Mint". Der Zustand wird noch nicht eingerechnet.
@@ -39,7 +40,28 @@ export const config = {
   highOutlierFactor: 3,
   ignoreSources: ["Amazon"],
   timeoutMs: 10000,
+  // Täglich erzeugte Preisdateien (tools/preise-sync.mjs) für Spiele ohne Live-API
+  dataBase: (() => { try { return new URL("../data/preise/", import.meta.url).href; } catch { return "./data/preise/"; } })(),
 };
+
+// Andere Schreibweisen von card.game -> Schlüssel der Preisdateien
+export const GAME_ALIASES = {
+  "magic": "mtg", "magic the gathering": "mtg", "mtg": "mtg",
+  "pokemon": "pokemon", "pokémon": "pokemon", "pkm": "pokemon",
+  "yugioh": "yugioh", "yu-gi-oh": "yugioh", "yu-gi-oh!": "yugioh", "ygo": "yugioh",
+  "lorcana": "lorcana", "disney lorcana": "lorcana",
+  "onepiece": "onepiece", "one piece": "onepiece", "op": "onepiece",
+  "fab": "fab", "flesh and blood": "fab",
+  "swu": "swu", "star wars unlimited": "swu",
+  "digimon": "digimon", "riftbound": "riftbound",
+  "dbsfw": "dbsfw", "fusion world": "dbsfw", "dragon ball super fusion world": "dbsfw",
+  "dbs": "dbs", "dragon ball super": "dbs",
+  "vanguard": "vanguard", "weiss": "weiss", "weiss schwarz": "weiss", "weiß schwarz": "weiss",
+  "fow": "fow", "force of will": "fow", "gundam": "gundam", "unionarena": "unionarena", "union arena": "unionarena",
+  "sorcery": "sorcery", "grandarchive": "grandarchive", "grand archive": "grandarchive",
+  "shadowverse": "shadowverse", "metazoo": "metazoo", "pokemonjp": "pokemonjp",
+};
+export const gameKey = (g) => { const k = String(g || "").trim().toLowerCase(); return GAME_ALIASES[k] || k.replace(/[^a-z0-9]/g, ""); };
 
 const DEFAULT_MODE = "avg";
 
@@ -319,6 +341,75 @@ async function fromYgoprodeck(card) {
   return out;
 }
 
+// Weitere Spiele: tägliche Preisdateien aus Cardmarket-Preisliste + TCGCSV (TCGplayer)
+const normName = (s) =>
+  String(s || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[’'`]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+const normNum = (s) => String(s || "").split("/")[0].trim().toUpperCase().replace(/^0+(?=\d)/, "");
+
+const dataCache = new Map();
+function loadData(file) {
+  if (!dataCache.has(file)) {
+    dataCache.set(file, getJson(new URL(file, config.dataBase).href).catch((e) => { dataCache.delete(file); throw e; }));
+  }
+  return dataCache.get(file);
+}
+
+function combine(source, currency, list, url) {
+  if (!list.length) return null;
+  const vals = (k) => list.map((x) => x[k]).filter((v) => v != null);
+  const lows = vals("low"), avgs = vals("avg"), highs = vals("high");
+  const e = {
+    source, currency, url,
+    low: lows.length ? Math.min(...lows) : null,
+    avg: avgs.length ? avgs.reduce((a, b) => a + b, 0) / avgs.length : null,
+    high: highs.length ? Math.max(...highs) : null,
+  };
+  if (list.length > 1) e.note = `${list.length} Drucke zusammengefasst`;
+  return e;
+}
+
+async function fromLocalData(card, key) {
+  const index = await loadData("index.json").catch(() => null);
+  const info = index?.games?.[key];
+  if (!info) return [];
+  const data = await loadData(info.file);
+  const names = [...new Set([card.name, card.nameLocal].map(normName).filter(Boolean))];
+  let hits = names.flatMap((n) => data.cards?.[n] || []);
+  if (!hits.length) return [];
+  hits = [...new Set(hits)];
+  let tp = hits.filter((h) => h.tp);
+  const cm = hits.filter((h) => h.cm);
+  // Auf den konkreten Druck eingrenzen, wenn möglich
+  if (card.number) {
+    const n = normNum(card.number);
+    const byNum = tp.filter((h) => normNum(h.num) === n);
+    if (byNum.length) tp = byNum;
+  }
+  if (card.setName || card.setCode) {
+    const sn = normName(card.setName), sc = String(card.setCode || "").toUpperCase();
+    const bySet = tp.filter((h) => (sn && normName(h.set) === sn) || (sc && String(h.setCode || "").toUpperCase() === sc));
+    if (bySet.length) tp = bySet;
+  }
+  const foil = !!card.foil;
+  const tpList = tp.map((h) => {
+    const vs = h.tp || [];
+    const v = (foil ? vs.find((x) => /foil|holo/i.test(x.sub)) : vs.find((x) => /^normal$/i.test(x.sub))) || vs[0];
+    return v && { low: v.low ?? null, avg: v.market ?? v.mid ?? null, high: v.high ?? null };
+  }).filter(Boolean);
+  const cmList = cm.map((h) => {
+    const c = h.cm || {};
+    return foil && (c.avgF || c.trendF || c.lowF)
+      ? { low: c.lowF ?? null, avg: c.avgF ?? c.trendF ?? null }
+      : { low: c.low ?? null, avg: c.avg ?? c.avg7 ?? c.trend ?? null };
+  });
+  const searchName = encodeURIComponent(card.name);
+  return [
+    combine("Cardmarket (Preisliste)", "EUR", cmList, `https://www.cardmarket.com/de/Search?searchString=${searchName}`),
+    combine("TCGplayer (via TCGCSV)", "USD", tpList, tp.length === 1 && tp[0].url ? tp[0].url : `https://www.tcgplayer.com/search/all/product?q=${searchName}`),
+  ].filter(Boolean);
+}
+
 export const providers = {
   mtg: fromScryfall,
   magic: fromScryfall,
@@ -354,9 +445,8 @@ function cacheSet(card, v) {
 
 export async function getPrices(card, { noCache = false } = {}) {
   if (!card?.name) return null;
-  const game = String(card.game || "").toLowerCase();
-  const provider = providers[game];
-  if (!provider) return null; // -> Aufrufer nutzt card.webPrices
+  const game = gameKey(card.game);
+  const provider = providers[game] || ((c) => fromLocalData(c, game));
 
   if (!noCache) {
     const hit = cacheGet(card);
@@ -367,10 +457,10 @@ export async function getPrices(card, { noCache = false } = {}) {
     const raw = await provider(card);
     result = aggregate(await normalize(raw));
   } catch (e) {
-    console.warn("[Preis] Abfrage fehlgeschlagen:", e);
+    console.warn("[Preis] Abfrage fehlgeschlagen:", e?.message || e);
     return null; // nicht cachen
   }
-  cacheSet(card, result);
+  if (result) cacheSet(card, result); // "nichts gefunden" nicht merken, Datenstand kann sich ändern
   return result;
 }
 
@@ -420,6 +510,6 @@ export function renderModeSwitch(containerEl, onChange) {
 }
 
 // Komfort für Skripte ohne import
-const api = { MODES, config, providers, getMode, setMode, onModeChange, pick, formatPrice, aggregate, getPrices, getPrice, renderModeSwitch, usdToEur };
+const api = { MODES, GAME_ALIASES, gameKey, config, providers, getMode, setMode, onModeChange, pick, formatPrice, aggregate, getPrices, getPrice, renderModeSwitch, usdToEur };
 if (typeof window !== "undefined") window.Preis = api;
 export default api;

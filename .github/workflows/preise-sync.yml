@@ -1,0 +1,24 @@
+# Baut täglich die Preisdateien data/preise/*.json (Cardmarket-Preisliste + TCGCSV)
+name: Preise aktualisieren
+on:
+  schedule:
+    - cron: "30 21 * * *"   # nach dem TCGCSV-Update (~20:00 UTC)
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/preise-sync.mjs
+      - name: Änderungen committen
+        run: |
+          git config user.name "preise-bot"
+          git config user.email "preise-bot@users.noreply.github.com"
+          git add data/preise
+          git diff --cached --quiet || git commit -m "Preise aktualisiert $(date -u +%F)"
+          git push

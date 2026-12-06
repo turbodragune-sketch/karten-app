@@ -6,6 +6,7 @@ Modul der Karten App, das beim Scan einen Preis anzeigt. Der Nutzer stellt ein, 
 - `preis.js`: das Modul (ES-Modul, ohne Build, läuft im Browser und in Node)
 - `demo.html`: Testseite zum manuellen Eingeben einer Karte (über einen lokalen Webserver öffnen, z.B. `npx serve` im Ordner `karten-app`)
 - `preis.test.mjs`: Tests mit simuliertem Netz (`node preis.test.mjs`)
+- `../tools/preise-sync.mjs` + Test: baut die täglichen Preisdateien
 
 ## Benutzung
 ```js
@@ -21,12 +22,19 @@ const anzeige = Preis.pick(prices ?? card.webPrices); // bei Moduswechsel nur ne
 ## Preisquellen (Stand Dezember 2026)
 | Kartenart | Quelle | Zugang | Was wir bekommen |
 |---|---|---|---|
-| Magic | Scryfall API | kostenlos, ohne Key, Preise 1x täglich | Cardmarket (EUR), TCGplayer (USD) |
-| Pokémon | TCGdex API | kostenlos, ohne Key | Cardmarket (Tief, Ø, Trend, Holo getrennt), TCGplayer (Tief, Markt, Hoch je Variante) |
-| Yu-Gi-Oh! | YGOPRODeck API | kostenlos, ohne Key | Cardmarket, TCGplayer, eBay, CoolStuffInc, Preis je Druck |
-| Andere (Lorcana, One Piece, Sport …) | noch keine direkte Quelle | – | Fallback: Websuche der Erkennung |
+| Magic | Scryfall API | kostenlos, ohne Key, live aus dem Browser | Cardmarket (EUR), TCGplayer (USD) |
+| Pokémon | TCGdex API | kostenlos, ohne Key, live | Cardmarket (Tief, Ø, Trend, Holo getrennt), TCGplayer (Tief, Markt, Hoch) |
+| Yu-Gi-Oh! | YGOPRODeck API | kostenlos, ohne Key, live | Cardmarket, TCGplayer, eBay, CoolStuffInc, Preis je Druck |
+| Lorcana, One Piece, Riftbound | Cardmarket-Preisliste + TCGCSV | kostenlos, tägliche Preisdatei | Cardmarket (Tief, Ø, Foil), TCGplayer (Tief, Markt, Hoch je Variante) |
+| Flesh and Blood, Digimon, Star Wars Unlimited, Dragon Ball, Vanguard, Weiß Schwarz, Force of Will, Gundam, Union Arena, Sorcery, Grand Archive, Shadowverse, MetaZoo, Pokémon Japan | TCGCSV | kostenlos, tägliche Preisdatei | TCGplayer; Cardmarket folgt, sobald die Spiel-IDs mit `--probe` ermittelt sind |
+| Sportkarten und alles andere | keine freie Quelle gefunden | – | Schätzung der KI per Websuche (`card.webPrices`) |
 
-Nicht nutzbar: Die **Cardmarket-API** nimmt derzeit keine neuen Bewerbungen an, die **TCGplayer-API** ist für neue Entwickler geschlossen. Für weitere Spiele kämen kostenpflichtige Sammel-APIs mit Gratis-Kontingent in Frage (z.B. JustTCG, TCG API: 18 bzw. 50+ Spiele, Key nötig).
+**Cardmarket**: Die Cardmarket-API nimmt keine neuen Entwickler an, und die Webseite selbst lesen wir nicht automatisiert aus (das verbieten übliche Nutzungsbedingungen, und die Seite blockt Bots). Cardmarket stellt aber pro Spiel öffentlich eine täglich aktualisierte Preisliste als Datei bereit (`downloads.s3.cardmarket.com/productCatalog/priceGuide/price_guide_<idSpiel>.json`). Die nutzen auch TCGdex und viele andere Projekte. Für Magic und Pokémon kommen die Cardmarket-Preise schon über Scryfall bzw. TCGdex.
+
+**TCGCSV** (tcgcsv.com) spiegelt täglich die TCGplayer-Daten von rund 90 Spielen, ohne Anmeldung. Laut den Regeln dort darf man nicht direkt aus der App abfragen, sondern soll einmal am Tag synchronisieren.
+
+### Tägliche Preisdateien
+`tools/preise-sync.mjs` lädt beide Quellen und schreibt kleine Dateien nach `data/preise/<spiel>.json`. `preis.js` liest sie für alle Spiele ohne Live-API. Gedacht ist ein täglicher Lauf per GitHub Action (`.github/workflows/preise-sync.yml`, 21:30 UTC). Lokal: `node tools/preise-sync.mjs` (Node 18+). Ohne diese Dateien liefert `preis.js` für diese Spiele `null`, und die App nimmt die KI-Schätzung.
 
 ## Annahmen (bitte prüfen)
 1. **Zustand**: Alle Preise gelten für Near Mint. Der gescannte Zustand wird noch nicht eingerechnet.
@@ -35,4 +43,5 @@ Nicht nutzbar: Die **Cardmarket-API** nimmt derzeit keine neuen Bewerbungen an, 
 4. **Amazon** (YGOPRODeck) wird ignoriert, das sind meist Neuware-Händlerpreise.
 5. **Durchschnitt** = Mittel der typischen Preise aller Quellen; **Tief** = kleinster, **Hoch** = größter Wert.
 6. **Cache**: Ergebnisse werden 24 h im Browser gespeichert, weil die Quellen nur täglich aktualisieren.
-7. Pokémon ohne Kartennummer ist oft nicht eindeutig (viele Drucke). Dann gibt es nur einen Preis, wenn genau eine Karte passt.
+7. Bei Spielen aus den Preisdateien wird die Karte über den Namen gefunden und mit Nummer und Set eingegrenzt. Cardmarket kennt dort keine Kartennummer, daher werden mehrere Drucke gleichen Namens zusammengefasst (Hinweis in der Quelle).
+8. Pokémon ohne Kartennummer ist oft nicht eindeutig (viele Drucke). Dann gibt es nur einen Preis, wenn genau eine Karte passt.
