@@ -130,6 +130,7 @@ function setStatus(t, err) { ui.status.textContent = t || ''; ui.status.classLis
 
 async function handleFile(file) {
   if (!file) return;
+  if (live.stream) stopLive();
   let img;
   try { img = await loadImage(file); } catch { return setStatus('Das Bild konnte nicht geladen werden.', true); }
   current = { card: null, prices: null, image: toJpeg(img, 1600, 0.9), thumb: toJpeg(img, 360, 0.75), candidates: [] };
@@ -378,6 +379,73 @@ $('#testKey').addEventListener('click', async () => {
     st.textContent = 'Schlüssel funktioniert.';
   } catch (e) { st.textContent = e.message; st.classList.add('err'); }
 });
+
+
+/* ---------- Live-Scan mit Kamera ---------- */
+const liveUi = { video: $('#live'), guide: $('#guide'), hint: $('#liveHint'), btn: $('#liveBtn'), take: $('#liveTake') };
+const live = { stream: null, busy: false, timer: null, lastKey: null, hits: 0, card: null };
+function liveCrop(maxH = 1100) {
+  const v = liveUi.video; const vw = v.videoWidth, vh = v.videoHeight; if (!vw) return null;
+  // Rahmen-Ausschnitt aus dem Video (object-fit: cover beachten)
+  const sr = stage.getBoundingClientRect(), gr = liveUi.guide.getBoundingClientRect();
+  const scale = Math.max(sr.width / vw, sr.height / vh);
+  const ox = (vw * scale - sr.width) / 2, oy = (vh * scale - sr.height) / 2;
+  const sx = (gr.left - sr.left + ox) / scale, sy = (gr.top - sr.top + oy) / scale, sw = gr.width / scale, sh = gr.height / scale;
+  const k = Math.min(1.5, maxH / sh);
+  const c = document.createElement('canvas'); c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+  c.getContext('2d').drawImage(v, Math.max(0, sx), Math.max(0, sy), sw, sh, 0, 0, c.width, c.height);
+  return c;
+}
+async function startLive() {
+  if (!navigator.mediaDevices?.getUserMedia) { setStatus('Diese Ansicht erlaubt keinen Kamerazugriff. Bitte „Foto“ nutzen.', true); return; }
+  try {
+    live.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  } catch (e) { setStatus('Kamera nicht freigegeben. Bitte den Kamerazugriff im Browser erlauben.', true); return; }
+  liveUi.video.srcObject = live.stream; liveUi.video.hidden = false; liveUi.guide.hidden = false;
+  ui.img.hidden = true; ui.ph.hidden = true; ui.tag.hidden = true;
+  liveUi.btn.textContent = 'Live-Scan beenden'; liveUi.take.hidden = false;
+  live.lastKey = null; live.hits = 0; live.card = null; current = null; ui.profile.hidden = true;
+  ui.title.textContent = 'Live-Scan'; ui.sub.textContent = 'Karte gerade in den Rahmen halten, gut beleuchtet, ohne Spiegelung.';
+  setStatus('Lade Texterkennung …');
+  live.timer = setInterval(liveTick, 600);
+}
+function stopLive() {
+  clearInterval(live.timer); live.timer = null;
+  live.stream?.getTracks().forEach((t) => t.stop()); live.stream = null;
+  liveUi.video.hidden = true; liveUi.guide.hidden = true; liveUi.guide.classList.remove('ok');
+  liveUi.btn.textContent = 'Live-Scan starten'; liveUi.take.hidden = true;
+}
+async function liveTick() {
+  if (live.busy || !live.stream || liveUi.video.readyState < 2) return;
+  live.busy = true;
+  try {
+    const crop = liveCrop(); if (!crop) return;
+    const r = await recognizeFree(crop, { onProgress: (p, s) => { if (p == null && s === 'loading language traineddata') setStatus('Lade Texterkennung (nur beim ersten Mal, ca. 10 MB) …'); } });
+    if (!live.stream) return;
+    const best = r.candidates[0];
+    if (!best || best.score < 0.75) { liveUi.guide.classList.remove('ok'); liveUi.hint.textContent = r.hints.names[0] ? `Lese … „${r.hints.names[0]}“` : 'Karte in den Rahmen halten'; if (!live.card) setStatus('Suche Karte …'); return; }
+    const key = [best.card.game, best.card.name, best.card.setCode, best.card.number].join('|');
+    live.hits = key === live.lastKey ? live.hits + 1 : 1; live.lastKey = key;
+    // Sofort übernehmen bei sehr sicherem Treffer, sonst nach zweimal gleichem Ergebnis
+    if (best.score >= 1 || live.hits >= 2) {
+      liveUi.guide.classList.add('ok'); liveUi.hint.textContent = 'Erkannt';
+      if (!live.card || live.card._key !== key) {
+        live.card = { ...best.card, _key: key, confidence: Math.min(1, best.score), condition: null };
+        current = { card: live.card, prices: null, image: crop.toDataURL('image/jpeg', 0.88), thumb: toJpeg(crop, 360, 0.75), candidates: r.candidates, ocrText: r.ocrText };
+        await selectCard(live.card);
+      }
+    }
+  } catch (e) { setStatus(e.message || String(e), true); }
+  finally { live.busy = false; }
+}
+liveUi.btn.addEventListener('click', () => (live.stream ? stopLive() : startLive()));
+liveUi.take.addEventListener('click', () => {
+  if (!live.card) { setStatus('Noch keine Karte erkannt. Halte sie ruhig in den Rahmen oder nutze „Foto“.'); return; }
+  const shot = current?.image; stopLive();
+  if (shot) { ui.img.src = shot; ui.img.hidden = false; }
+  renderPriceTag(); ui.profile.scrollIntoView({ behavior: 'smooth' });
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden && live.stream) stopLive(); });
 
 /* ---------- Start ---------- */
 ['#camInput', '#fileInput'].forEach((s) => $(s).addEventListener('change', (e) => { handleFile(e.target.files[0]); e.target.value = ''; }));

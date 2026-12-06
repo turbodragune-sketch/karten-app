@@ -33,9 +33,10 @@ async function getWorker(onProgress) {
 
 // Graustufen + Kontrast, lange Kante ~1800px: verbessert die Texterkennung deutlich.
 function prepare(img) {
-  const s = Math.min(2, 1800 / Math.max(img.naturalWidth, img.naturalHeight));
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const s = Math.min(2, 1800 / Math.max(iw, ih));
   const c = document.createElement('canvas');
-  c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+  c.width = Math.round(iw * s); c.height = Math.round(ih * s);
   const g = c.getContext('2d', { willReadFrequently: true });
   g.drawImage(img, 0, 0, c.width, c.height);
   const d = g.getImageData(0, 0, c.width, c.height); const p = d.data;

@@ -1,5 +1,5 @@
 // Einfacher Offline-Cache für die App-Hülle (Netzwerk zuerst).
-const C = 'kartenapp-v4';
+const C = 'kartenapp-v5';
 const SHELL = ['./', './index.html', './style.css', './app.js', './erkennung.js', './preis/preis.js', './manifest.webmanifest', './icon.svg'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(C).then((c) => c.addAll(SHELL).catch(() => {})).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
