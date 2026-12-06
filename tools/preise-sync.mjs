@@ -19,32 +19,47 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const UA = "KartenApp-PreisSync/0.1";
-const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "data", "preise");
+const OUT = process.env.PREISE_OUT || join(dirname(fileURLToPath(import.meta.url)), "..", "data", "preise");
 const CM = "https://downloads.s3.cardmarket.com/productCatalog";
 const TCGCSV = "https://tcgcsv.com/tcgplayer";
 
 // Schlüssel = card.game aus der Erkennung. cm = Cardmarket idGame, tcg = TCGplayer-Kategorie.
-// Gesicherte Cardmarket-IDs: 18 One Piece, 19 Lorcana, 22 Riftbound (aus öffentlichen Projekten).
-// Weitere IDs mit --probe ermitteln und hier eintragen.
+// Cardmarket-IDs per --probe ermittelt (Dezember 2026). 1 Magic, 3 Yu-Gi-Oh, 6 Pokémon haben Live-APIs.
 export const GAMES = {
-  lorcana:     { label: "Disney Lorcana",              cm: 19,   tcg: 71 },
-  onepiece:    { label: "One Piece Card Game",         cm: 18,   tcg: 68 },
-  riftbound:   { label: "Riftbound",                   cm: 22,   tcg: 89 },
-  fab:         { label: "Flesh and Blood",             cm: null, tcg: 62 },
-  digimon:     { label: "Digimon Card Game",           cm: null, tcg: 63 },
-  swu:         { label: "Star Wars Unlimited",         cm: null, tcg: 79 },
+  lorcana:     { label: "Disney Lorcana",                 cm: 19, tcg: 71 },
+  onepiece:    { label: "One Piece Card Game",            cm: 18, tcg: 68 },
+  riftbound:   { label: "Riftbound",                      cm: 22, tcg: 89 },
+  fab:         { label: "Flesh and Blood",                cm: 16, tcg: 62 },
+  digimon:     { label: "Digimon Card Game",              cm: 17, tcg: 63 },
+  swu:         { label: "Star Wars Unlimited",            cm: 21, tcg: 79 },
   dbsfw:       { label: "Dragon Ball Super Fusion World", cm: null, tcg: 80 },
-  dbs:         { label: "Dragon Ball Super CCG",       cm: null, tcg: 27 },
-  vanguard:    { label: "Cardfight!! Vanguard",        cm: null, tcg: 16 },
-  weiss:       { label: "Weiß Schwarz",                cm: null, tcg: 20 },
-  fow:         { label: "Force of Will",               cm: null, tcg: 17 },
-  gundam:      { label: "Gundam Card Game",            cm: null, tcg: 86 },
-  unionarena:  { label: "Union Arena",                 cm: null, tcg: 81 },
-  sorcery:     { label: "Sorcery: Contested Realm",    cm: null, tcg: 77 },
-  grandarchive:{ label: "Grand Archive",               cm: null, tcg: 74 },
-  shadowverse: { label: "Shadowverse Evolve",          cm: null, tcg: 73 },
-  metazoo:     { label: "MetaZoo",                     cm: null, tcg: 66 },
-  pokemonjp:   { label: "Pokémon (Japan)",             cm: null, tcg: 85 },
+  dbs:         { label: "Dragon Ball Super CCG",          cm: 13, tcg: 27 },
+  vanguard:    { label: "Cardfight!! Vanguard",           cm: 8,  tcg: 16 },
+  weiss:       { label: "Weiß Schwarz",                   cm: 10, tcg: 20 },
+  fow:         { label: "Force of Will",                  cm: 7,  tcg: 17 },
+  gundam:      { label: "Gundam Card Game",               cm: 24, tcg: 86 },
+  unionarena:  { label: "Union Arena",                    cm: null, tcg: 81 },
+  sorcery:     { label: "Sorcery: Contested Realm",       cm: 25, tcg: 77 },
+  grandarchive:{ label: "Grand Archive",                  cm: null, tcg: 74 },
+  shadowverse: { label: "Shadowverse Evolve",             cm: null, tcg: 73 },
+  metazoo:     { label: "MetaZoo",                        cm: null, tcg: 66 },
+  pokemonjp:   { label: "Pokémon (Japan)",                cm: null, tcg: 85 },
+  fftcg:       { label: "Final Fantasy TCG",              cm: 9,  tcg: 24 },
+  cyberpunk:   { label: "Cyberpunk TCG",                  cm: 23, tcg: 92 },
+  battlespirits:{ label: "Battle Spirits Saga",           cm: 20, tcg: 72 },
+  swdestiny:   { label: "Star Wars Destiny",              cm: 15, tcg: 26 },
+  wow:         { label: "World of Warcraft TCG",          cm: 2,  tcg: 13 },
+  mlp:         { label: "My Little Pony CCG",             cm: 12, tcg: 38 },
+  dragoborne:  { label: "Dragoborne",                     cm: 11, tcg: 28 },
+  spoils:      { label: "The Spoils",                     cm: 5,  tcg: null },
+  hololive:    { label: "hololive OFFICIAL CARD GAME",    cm: null, tcg: 87 },
+  naruto:      { label: "Naruto Card Game",               cm: null, tcg: 93 },
+  godzilla:    { label: "Godzilla Card Game",             cm: null, tcg: 88 },
+  cookierun:   { label: "CookieRun Braverse",             cm: null, tcg: 90 },
+  palworld:    { label: "Palworld Card Game",             cm: null, tcg: 91 },
+  elestrals:   { label: "Elestrals",                      cm: null, tcg: 83 },
+  alphaclash:  { label: "Alpha Clash",                    cm: null, tcg: 78 },
+  wixoss:      { label: "WIXOSS",                         cm: null, tcg: 67 },
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -64,8 +79,7 @@ export const norm = (s) =>
     .normalize("NFKD").replace(/[̀-ͯ]/g, "")
     .toLowerCase().replace(/[’'`]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 
-const r2 = (v) => (typeof v === "number" && v > 0 ? Math.round(v * 100) / 100 : undefined);
-const clean = (o) => { for (const k of Object.keys(o)) if (o[k] === undefined || o[k] === null) delete o[k]; return o; };
+const r2 = (v) => (typeof v === "number" && v > 0 ? Math.round(v * 100) / 100 : 0);
 
 // ---------- Cardmarket
 
@@ -80,15 +94,9 @@ async function cardmarket(idGame) {
   for (const p of products.products || []) {
     const g = prices.get(p.idProduct);
     if (!g) continue;
-    out.push(clean({
-      name: p.name,
-      cmId: p.idProduct,
-      cmExp: p.idExpansion,
-      cm: clean({
-        low: r2(g.low), avg: r2(g.avg), trend: r2(g.trend), avg7: r2(g.avg7), avg30: r2(g.avg30),
-        lowF: r2(g["low-foil"]), avgF: r2(g["avg-foil"]), trendF: r2(g["trend-foil"]),
-      }),
-    }));
+    const pr = [r2(g.low), r2(g.avg), r2(g.trend), r2(g.avg7), r2(g["low-foil"]), r2(g["avg-foil"]), r2(g["trend-foil"])];
+    if (!pr.some(Boolean)) continue;
+    out.push([p.name, p.idProduct, ...pr]); // Format siehe CM_FIELDS
   }
   return out;
 }
@@ -111,20 +119,11 @@ async function tcgplayer(cat) {
     for (const p of products) {
       const ext = Object.fromEntries((p.extendedData || []).map((e) => [e.name, e.value]));
       if (!ext.Number && !ext.Rarity) continue; // kein Einzelkarten-Produkt (Display, Booster …)
-      const variants = (byId.get(p.productId) || []).map((pr) => clean({
-        sub: pr.subTypeName, low: r2(pr.lowPrice), mid: r2(pr.midPrice), high: r2(pr.highPrice), market: r2(pr.marketPrice),
-      })).filter((v) => v.low || v.mid || v.market);
+      const variants = (byId.get(p.productId) || [])
+        .map((pr) => [pr.subTypeName, r2(pr.lowPrice), r2(pr.midPrice), r2(pr.highPrice), r2(pr.marketPrice)])
+        .filter((v) => v[1] || v[2] || v[4]);
       if (!variants.length) continue;
-      out.push(clean({
-        name: p.name,
-        set: grp.name,
-        setCode: grp.abbreviation || undefined,
-        num: ext.Number || undefined,
-        rarity: ext.Rarity || undefined,
-        tpId: p.productId,
-        url: p.url,
-        tp: variants,
-      }));
+      out.push([p.name, grp.name, grp.abbreviation || "", ext.Number || "", p.productId, variants]); // Format siehe TP_FIELDS
     }
   }
   return out;
@@ -137,17 +136,22 @@ export async function buildGame(key, cfg) {
     cfg.cm ? cardmarket(cfg.cm).catch((e) => (console.warn(`[${key}] Cardmarket:`, e.message), [])) : [],
     cfg.tcg ? tcgplayer(cfg.tcg).catch((e) => (console.warn(`[${key}] TCGCSV:`, e.message), [])) : [],
   ]);
-  // Index nach normalisiertem Namen. TCGplayer hängt teils " (Enchanted)" o.ä. an -> Basisname zusätzlich.
-  const cards = {};
-  const add = (n, entry) => { if (!n) return; (cards[n] ||= []).push(entry); };
-  for (const c of tpCards) {
-    const n = norm(c.name);
-    add(n, c);
-    const base = norm(c.name.replace(/\s*[\(\[].*?[\)\]]\s*/g, " ").replace(/\s+-\s+\S+$/, ""));
-    if (base && base !== n) add(base, c);
-  }
-  for (const c of cmCards) add(norm(c.name), c);
-  return { game: key, label: cfg.label, updatedAt: new Date().toISOString(), counts: { cardmarket: cmCards.length, tcgplayer: tpCards.length }, cards };
+  // Kompaktes Format (Dateien werden sonst sehr groß):
+  //  tp[i] = [name, setName, setCode, nummer, tcgplayerProductId, [[variante, tief, mitte, hoch, markt], …]]
+  //  cm[i] = [name, cardmarketProductId, tief, ø, trend, ø7, tiefFoil, øFoil, trendFoil]   (0 = kein Wert)
+  //  tpIdx / cmIdx: normalisierter Name -> Indizes
+  const tpIdx = {}, cmIdx = {};
+  const add = (idx, n, i) => { if (n) (idx[n] ||= []).includes(i) || idx[n].push(i); };
+  tpCards.forEach((c, i) => {
+    add(tpIdx, norm(c[0]), i);
+    // TCGplayer hängt teils " (Enchanted)" o.ä. an -> Basisname zusätzlich
+    add(tpIdx, norm(c[0].replace(/\s*[\(\[].*?[\)\]]\s*/g, " ")), i);
+  });
+  cmCards.forEach((c, i) => {
+    add(cmIdx, norm(c[0]), i);
+    add(cmIdx, norm(c[0].replace(/\s*[\(\[].*?[\)\]]\s*/g, " ")), i); // "Zoro (OP01-001)" -> "zoro"
+  });
+  return { v: 2, game: key, label: cfg.label, updatedAt: new Date().toISOString(), counts: { cardmarket: cmCards.length, tcgplayer: tpCards.length }, tp: tpCards, cm: cmCards, tpIdx, cmIdx };
 }
 
 async function probe() {

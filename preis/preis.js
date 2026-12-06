@@ -41,7 +41,8 @@ export const config = {
   ignoreSources: ["Amazon"],
   timeoutMs: 10000,
   // Täglich erzeugte Preisdateien (tools/preise-sync.mjs) für Spiele ohne Live-API
-  dataBase: (() => { try { return new URL("../data/preise/", import.meta.url).href; } catch { return "./data/preise/"; } })(),
+  // Liegen im Branch "preisdaten" (wird täglich ohne Verlauf neu geschrieben, damit das Repo nicht wächst)
+  dataBase: "https://raw.githubusercontent.com/turbodragune-sketch/karten-app/preisdaten/",
 };
 
 // Andere Schreibweisen von card.game -> Schlüssel der Preisdateien
@@ -60,6 +61,12 @@ export const GAME_ALIASES = {
   "fow": "fow", "force of will": "fow", "gundam": "gundam", "unionarena": "unionarena", "union arena": "unionarena",
   "sorcery": "sorcery", "grandarchive": "grandarchive", "grand archive": "grandarchive",
   "shadowverse": "shadowverse", "metazoo": "metazoo", "pokemonjp": "pokemonjp",
+  "final fantasy": "fftcg", "final fantasy tcg": "fftcg", "fftcg": "fftcg", "cyberpunk": "cyberpunk",
+  "battle spirits": "battlespirits", "battle spirits saga": "battlespirits", "star wars destiny": "swdestiny",
+  "world of warcraft": "wow", "wow": "wow", "my little pony": "mlp", "mlp": "mlp", "dragoborne": "dragoborne",
+  "the spoils": "spoils", "hololive": "hololive", "naruto": "naruto", "godzilla": "godzilla",
+  "cookierun": "cookierun", "cookie run": "cookierun", "palworld": "palworld", "elestrals": "elestrals",
+  "alpha clash": "alphaclash", "wixoss": "wixoss",
 };
 export const gameKey = (g) => { const k = String(g || "").trim().toLowerCase(); return GAME_ALIASES[k] || k.replace(/[^a-z0-9]/g, ""); };
 
@@ -373,40 +380,49 @@ async function fromLocalData(card, key) {
   const index = await loadData("index.json").catch(() => null);
   const info = index?.games?.[key];
   if (!info) return [];
-  const data = await loadData(info.file);
+  const d = await loadData(info.file);
   const names = [...new Set([card.name, card.nameLocal].map(normName).filter(Boolean))];
-  let hits = names.flatMap((n) => data.cards?.[n] || []);
-  if (!hits.length) return [];
-  hits = [...new Set(hits)];
-  let tp = hits.filter((h) => h.tp);
-  const cm = hits.filter((h) => h.cm);
+  const pickIdx = (idx) => [...new Set(names.flatMap((n) => idx?.[n] || []))];
+  // tp: [name, setName, setCode, nummer, id, [[variante, tief, mitte, hoch, markt]]]
+  let tp = pickIdx(d.tpIdx).map((i) => d.tp[i]);
+  // cm: [name, id, tief, ø, trend, ø7, tiefFoil, øFoil, trendFoil]
+  let cm = pickIdx(d.cmIdx).map((i) => d.cm[i]);
+  if (!tp.length && !cm.length) return [];
+
   // Auf den konkreten Druck eingrenzen, wenn möglich
   if (card.number) {
     const n = normNum(card.number);
-    const byNum = tp.filter((h) => normNum(h.num) === n);
+    const byNum = tp.filter((h) => normNum(h[3]) === n);
     if (byNum.length) tp = byNum;
+    // Cardmarket schreibt die Nummer teils in den Namen, z.B. "Roronoa Zoro (OP01-001)"
+    const raw = String(card.number).split("/")[0].trim().toUpperCase();
+    const cmNum = cm.filter((h) => { const m = /\(([^)]+)\)\s*$/.exec(h[0]); return m && (m[1].toUpperCase() === raw || normNum(m[1]) === n); });
+    if (cmNum.length) cm = cmNum;
   }
   if (card.setName || card.setCode) {
     const sn = normName(card.setName), sc = String(card.setCode || "").toUpperCase();
-    const bySet = tp.filter((h) => (sn && normName(h.set) === sn) || (sc && String(h.setCode || "").toUpperCase() === sc));
+    const bySet = tp.filter((h) => (sn && normName(h[1]) === sn) || (sc && String(h[2]).toUpperCase() === sc));
     if (bySet.length) tp = bySet;
   }
   const foil = !!card.foil;
+  const z = (v) => (v ? v : null);
   const tpList = tp.map((h) => {
-    const vs = h.tp || [];
-    const v = (foil ? vs.find((x) => /foil|holo/i.test(x.sub)) : vs.find((x) => /^normal$/i.test(x.sub))) || vs[0];
-    return v && { low: v.low ?? null, avg: v.market ?? v.mid ?? null, high: v.high ?? null };
+    const vs = h[5] || [];
+    const v = (foil ? vs.find((x) => /foil|holo/i.test(x[0])) : vs.find((x) => /^normal$/i.test(x[0]))) || vs[0];
+    return v && { low: z(v[1]), avg: z(v[4]) ?? z(v[2]), high: z(v[3]) };
   }).filter(Boolean);
   const cmList = cm.map((h) => {
-    const c = h.cm || {};
-    return foil && (c.avgF || c.trendF || c.lowF)
-      ? { low: c.lowF ?? null, avg: c.avgF ?? c.trendF ?? null }
-      : { low: c.low ?? null, avg: c.avg ?? c.avg7 ?? c.trend ?? null };
+    const [, , low, avg, trend, avg7, lowF, avgF, trendF] = h;
+    return foil && (avgF || trendF || lowF)
+      ? { low: z(lowF), avg: z(avgF) ?? z(trendF) }
+      : { low: z(low), avg: z(avg) ?? z(avg7) ?? z(trend) };
   });
-  const searchName = encodeURIComponent(card.name);
+  const q = encodeURIComponent(card.name);
   return [
-    combine("Cardmarket (Preisliste)", "EUR", cmList, `https://www.cardmarket.com/de/Search?searchString=${searchName}`),
-    combine("TCGplayer (via TCGCSV)", "USD", tpList, tp.length === 1 && tp[0].url ? tp[0].url : `https://www.tcgplayer.com/search/all/product?q=${searchName}`),
+    combine("Cardmarket (Preisliste)", "EUR", cmList,
+      cm.length === 1 ? `https://www.cardmarket.com/de/Search?searchString=${encodeURIComponent(cm[0][0])}` : `https://www.cardmarket.com/de/Search?searchString=${q}`),
+    combine("TCGplayer (via TCGCSV)", "USD", tpList,
+      tp.length === 1 ? `https://www.tcgplayer.com/product/${tp[0][4]}` : `https://www.tcgplayer.com/search/all/product?q=${q}`),
   ].filter(Boolean);
 }
 
