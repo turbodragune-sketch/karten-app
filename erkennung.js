@@ -112,6 +112,11 @@ export function extractHints(o) {
     const m = c.match(/[A-Za-zÄÖÜäöüßéè'’,.\- ]{3,}/); if (m && m[0].trim().length >= 3 && !names.includes(m[0].trim())) names.push(m[0].trim());
     if (names.length >= 6) break;
   }
+  // Varianten: „CelebiV“ -> „Celebi V“ und „Celebi“ (Pokémon-Suffixe werden oft ohne Leerzeichen gelesen)
+  for (const n of [...names]) {
+    const m = n.match(/^(.*?[a-zäöüé])\s?(V|VMAX|VSTAR|GX|EX|ex|LV\.?X|BREAK|Prime)$/);
+    if (m) { for (const v of [`${m[1]} ${m[2]}`, `${m[1]}-${m[2]}`, m[1]]) if (!names.includes(v)) names.push(v); }
+  }
   h.names = names;
   h.text = norm(t.replace(/\s+/g, ' '));
   return h;
@@ -227,7 +232,7 @@ async function lookupPokemon(h) {
   const out = await pokemonByNumber(h);
   if (out.some((x) => x.score >= 0.9)) return out;
   for (const lang of ['de', 'en']) {
-    for (const n of h.names.slice(0, 4)) {
+    for (const n of h.names.slice(0, 7)) {
       if (n.length < 4) continue;
       const list = await getJson(`https://api.tcgdex.net/v2/${lang}/cards?name=${encodeURIComponent(n)}`);
       if (!Array.isArray(list) || !list.length) continue;

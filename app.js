@@ -396,6 +396,11 @@ function liveCrop(maxH = 1100) {
   c.getContext('2d').drawImage(v, Math.max(0, sx), Math.max(0, sy), sw, sh, 0, 0, c.width, c.height);
   return c;
 }
+function liveFull() {
+  const v = liveUi.video; if (!v.videoWidth) return null;
+  const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0); return c;
+}
 async function startLive() {
   if (!navigator.mediaDevices?.getUserMedia) { setStatus('Diese Ansicht erlaubt keinen Kamerazugriff. Bitte „Foto“ nutzen.', true); return; }
   try {
@@ -419,7 +424,9 @@ async function liveTick() {
   if (live.busy || !live.stream || liveUi.video.readyState < 2) return;
   live.busy = true;
   try {
-    const crop = liveCrop(); if (!crop) return;
+    live.n = (live.n || 0) + 1;
+    // abwechselnd Rahmen-Ausschnitt und ganzes Bild lesen (falls die Karte nicht genau im Rahmen liegt)
+    const crop = live.n % 2 ? liveCrop() : liveFull(); if (!crop) return;
     const r = await recognizeFree(crop, { onProgress: (p, s) => { if (p == null && s === 'loading language traineddata') setStatus('Lade Texterkennung (nur beim ersten Mal, ca. 10 MB) …'); } });
     if (!live.stream) return;
     const best = r.candidates[0];
