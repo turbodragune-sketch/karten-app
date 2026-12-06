@@ -89,7 +89,7 @@ export function detectGame(text) {
   return { game: best[0][1] > 0 ? best[0][0] : null, scores, ranked: best.filter(([, s]) => s > 0).map(([g]) => g) };
 }
 
-const trimJunk = (s) => { const w = s.split(' '); while (w.length > 1 && w[0].length <= 2 && !/^[A-ZÄÖÜ][a-zäöü]$/.test(w[0])) w.shift(); while (w.length > 1 && w[w.length - 1].length <= 2 && !/^(of|ex|EX|GX|V|II|IV|de|la)$/.test(w[w.length - 1])) w.pop(); return w.join(' '); };
+const trimJunk = (s) => { const w = s.split(' ').filter((x) => /[A-Za-zÄÖÜäöüß]/.test(x)); while (w.length > 1 && w[0].length <= 2 && !/^[A-ZÄÖÜ][a-zäöü]$/.test(w[0])) w.shift(); while (w.length > 1 && w[w.length - 1].length <= 2 && !/^(of|ex|EX|GX|V|II|IV|de|la)$/.test(w[w.length - 1])) w.pop(); return w.join(' '); };
 const clean = (s) => trimJunk(s.replace(/[|_~`^"“”„»«<>{}[\]\\=+*#@$%§]/g, ' ').replace(/\b(KP|HP)\s?\d+.*$/i, '').replace(/\s+\d+\s*$/, '').replace(/\s+/g, ' ').trim());
 export function extractHints(o) {
   const t = o.text;
@@ -159,13 +159,17 @@ async function lookupMtg(h) {
     if (out.length && out[0].score >= 0.9) break;
     let c = await getJson('https://api.scryfall.com/cards/named?fuzzy=' + encodeURIComponent(n));
     if (c?.object === 'card') { out.push({ card: fromScryfall(c), score: sim(n, c.name) - 0.01 }); continue; }
-    const s = await getJson('https://api.scryfall.com/cards/search?unique=prints&q=' + encodeURIComponent(`${n} lang:any`));
-    for (const x of (s?.data || []).slice(0, 6)) out.push({ card: fromScryfall(x), score: Math.max(sim(n, x.printed_name), sim(n, x.name)) });
+    for (const lang of ['de', 'any']) {
+      const s = await getJson('https://api.scryfall.com/cards/search?unique=prints&q=' + encodeURIComponent(`${n} lang:${lang}`));
+      for (const x of (s?.data || []).slice(0, 6)) out.push({ card: fromScryfall(x), score: Math.max(sim(n, x.printed_name), sim(n, x.name), 0.7) });
+      if (s?.data?.length) break;
+    }
   }
   // andere Drucke der besten Karte (für Auswahl des richtigen Sets)
   const best = out.sort((a, b) => b.score - a.score)[0];
   if (best) {
-    const s = await getJson('https://api.scryfall.com/cards/search?unique=prints&q=' + encodeURIComponent(`!"${best.card.nameEn}"` + (h.lang && h.lang !== 'en' ? ` lang:${h.lang}` : '')));
+    const lang = h.lang || (best.card.language && best.card.language !== 'en' ? best.card.language : '');
+    const s = await getJson('https://api.scryfall.com/cards/search?unique=prints&q=' + encodeURIComponent(`!"${best.card.nameEn}"` + (lang && lang !== 'en' ? ` lang:${lang}` : '')));
     for (const x of (s?.data || []).slice(0, 40)) {
       let sc = best.score - 0.05; if (h.number && x.collector_number === h.number) sc += 0.1; if (h.setCode && x.set === h.setCode) sc += 0.1;
       sc += 0.25 * overlap(h.text, x.flavor_text || x.card_faces?.[0]?.flavor_text, x.artist);
