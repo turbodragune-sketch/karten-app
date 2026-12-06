@@ -52,12 +52,21 @@ export async function ocr(img, onProgress) {
   const worker = await getWorker(onProgress);
   const canvas = prepare(img);
   const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
+  // Zweiter Durchgang: unterer Rand vergrößert (Kartennummer, Setkürzel, Illustrator sind dort winzig gedruckt)
+  let bottomText = '';
+  try {
+    const hb = Math.round(canvas.height * 0.13);
+    const c2 = document.createElement('canvas'); c2.width = canvas.width * 2; c2.height = hb * 2;
+    c2.getContext('2d').drawImage(canvas, 0, canvas.height - hb, canvas.width, hb, 0, 0, c2.width, c2.height);
+    bottomText = (await worker.recognize(c2)).data.text || '';
+  } catch {}
   const lines = [];
   for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
     const t = (l.text || '').replace(/\s+/g, ' ').trim();
     if (t) lines.push({ text: t, conf: l.confidence ?? 0, x: l.bbox.x0, y: l.bbox.y0, h: l.bbox.y1 - l.bbox.y0, w: l.bbox.x1 - l.bbox.x0 });
   }
-  return { text: data.text || lines.map((l) => l.text).join('\n'), lines, width: canvas.width, height: canvas.height };
+  const text = (data.text || lines.map((l) => l.text).join('\n')) + '\n' + bottomText;
+  return { text, bottomText, lines, width: canvas.width, height: canvas.height };
 }
 export async function terminate() { if (workerP) { (await workerP).terminate(); workerP = null; } }
 
@@ -80,7 +89,8 @@ export function detectGame(text) {
   return { game: best[0][1] > 0 ? best[0][0] : null, scores, ranked: best.filter(([, s]) => s > 0).map(([g]) => g) };
 }
 
-const clean = (s) => s.replace(/[|_~`^"“”„»«<>{}[\]\\=+*#@$%§]/g, ' ').replace(/\b(KP|HP)\s?\d+.*$/i, '').replace(/\s+\d+\s*$/, '').replace(/\s+/g, ' ').trim();
+const trimJunk = (s) => { const w = s.split(' '); while (w.length > 1 && w[0].length <= 2 && !/^[A-ZÄÖÜ][a-zäöü]$/.test(w[0])) w.shift(); while (w.length > 1 && w[w.length - 1].length <= 2 && !/^(of|ex|EX|GX|V|II|IV|de|la)$/.test(w[w.length - 1])) w.pop(); return w.join(' '); };
+const clean = (s) => trimJunk(s.replace(/[|_~`^"“”„»«<>{}[\]\\=+*#@$%§]/g, ' ').replace(/\b(KP|HP)\s?\d+.*$/i, '').replace(/\s+\d+\s*$/, '').replace(/\s+/g, ' ').trim());
 export function extractHints(o) {
   const t = o.text;
   const h = {};
@@ -100,6 +110,7 @@ export function extractHints(o) {
     if (names.length >= 6) break;
   }
   h.names = names;
+  h.text = norm(t.replace(/\s+/g, ' '));
   return h;
 }
 
@@ -112,6 +123,14 @@ function lev(a, b) {
   return prev[n];
 }
 export function sim(a, b) { a = norm(a); b = norm(b); if (!a || !b) return 0; if (a === b) return 1; if (b.includes(a) || a.includes(b)) return 0.85 * Math.min(a.length, b.length) / Math.max(a.length, b.length) + 0.15; return 1 - lev(a, b) / Math.max(a.length, b.length); }
+
+// Anteil markanter Wörter (Flavor-Text, Illustrator, Attacken) eines Drucks, die im gelesenen Text vorkommen.
+function overlap(ocrNorm, ...parts) {
+  if (!ocrNorm) return 0;
+  const words = [...new Set(norm(parts.filter(Boolean).join(' ')).split(' ').filter((w) => w.length >= 4))];
+  if (words.length < 2) return 0;
+  return words.filter((w) => ocrNorm.includes(w)).length / words.length;
+}
 
 /* ---------------- Datenbanken ---------------- */
 async function getJson(url) {
@@ -139,7 +158,7 @@ async function lookupMtg(h) {
   for (const n of h.names.slice(0, 4)) {
     if (out.length && out[0].score >= 0.9) break;
     let c = await getJson('https://api.scryfall.com/cards/named?fuzzy=' + encodeURIComponent(n));
-    if (c?.object === 'card') { out.push({ card: fromScryfall(c), score: sim(n, c.name) }); continue; }
+    if (c?.object === 'card') { out.push({ card: fromScryfall(c), score: sim(n, c.name) - 0.01 }); continue; }
     const s = await getJson('https://api.scryfall.com/cards/search?unique=prints&q=' + encodeURIComponent(`${n} lang:any`));
     for (const x of (s?.data || []).slice(0, 6)) out.push({ card: fromScryfall(x), score: Math.max(sim(n, x.printed_name), sim(n, x.name)) });
   }
@@ -147,8 +166,9 @@ async function lookupMtg(h) {
   const best = out.sort((a, b) => b.score - a.score)[0];
   if (best) {
     const s = await getJson('https://api.scryfall.com/cards/search?unique=prints&q=' + encodeURIComponent(`!"${best.card.nameEn}"` + (h.lang && h.lang !== 'en' ? ` lang:${h.lang}` : '')));
-    for (const x of (s?.data || []).slice(0, 24)) {
+    for (const x of (s?.data || []).slice(0, 40)) {
       let sc = best.score - 0.05; if (h.number && x.collector_number === h.number) sc += 0.1; if (h.setCode && x.set === h.setCode) sc += 0.1;
+      sc += 0.25 * overlap(h.text, x.flavor_text || x.card_faces?.[0]?.flavor_text, x.artist);
       out.push({ card: fromScryfall(x), score: sc });
     }
   }
@@ -170,6 +190,7 @@ async function fromTcgdex(lang, brief) {
     motiv: c.description || null, setName: c.set?.name, setCode: c.set?.id, number: c.localId + (set?.cardCount?.official ? '/' + set.cardCount.official : ''),
     year: yearOf(set?.releaseDate), rarity: c.rarity, language: lang, foil: false, variante: null, kuenstler: c.illustrator,
     image: c.image ? c.image + '/high.webp' : null, link: null, sourceDb: 'TCGdex', _localId: c.localId, _total: set?.cardCount?.official,
+    _words: [c.description, c.illustrator, ...(c.attacks || []).map((a) => a.name + ' ' + (a.effect || '')), ...(c.abilities || []).map((a) => a.name)].filter(Boolean).join(' '),
   };
 }
 async function lookupPokemon(h) {
@@ -180,8 +201,8 @@ async function lookupPokemon(h) {
       if (!Array.isArray(list) || !list.length) continue;
       let cands = list.map((b) => ({ b, s: sim(n, b.name) }));
       if (h.number) { const hit = cands.filter((x) => String(x.b.localId).replace(/^0+(?=\d)/, '') === h.number); if (hit.length) cands = hit.map((x) => ({ ...x, s: x.s + 0.1 })); }
-      cands = cands.sort((a, b) => b.s - a.s).slice(0, 8);
-      const full = await Promise.all(cands.map((x) => fromTcgdex(lang, x.b).then((card) => card && { card, score: x.s + (h.total && String(card._total) === h.total ? 0.1 : 0) })));
+      cands = cands.sort((a, b) => b.s - a.s).slice(0, 16);
+      const full = await Promise.all(cands.map((x) => fromTcgdex(lang, x.b).then((card) => card && { card, score: x.s + (h.total && String(card._total) === h.total ? 0.1 : 0) + 0.25 * overlap(h.text, card._words) })));
       out.push(...full.filter(Boolean));
       if (out.some((x) => x.score >= 1)) return out;
     }
