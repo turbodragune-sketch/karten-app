@@ -45,5 +45,5 @@ Abgedeckt (Cardmarket + TCGplayer): Lorcana, One Piece, Riftbound, Flesh and Blo
 4. **Amazon** (YGOPRODeck) wird ignoriert, das sind meist Neuware-Händlerpreise.
 5. **Durchschnitt** = Mittel der typischen Preise aller Quellen; **Tief** = kleinster, **Hoch** = größter Wert.
 6. **Cache**: Ergebnisse werden 24 h im Browser gespeichert, weil die Quellen nur täglich aktualisieren.
-7. Bei Spielen aus den Preisdateien wird die Karte über den Namen gefunden und mit Nummer und Set eingegrenzt. Cardmarket kennt dort keine Kartennummer, daher werden mehrere Drucke gleichen Namens zusammengefasst (Hinweis in der Quelle).
+7. Bei Spielen aus den Preisdateien wird die Karte über den Namen gefunden und mit Nummer und Set eingegrenzt. Cardmarket kennt dort keine Kartennummer, daher werden mehrere Drucke gleichen Namens zusammengefasst: Tief = billigster Druck, Ø = Median der Drucke, damit teure Sonderversionen den Wert nicht verzerren. Je genauer die Erkennung Nummer und Set liefert, desto genauer der Preis.
 8. Pokémon ohne Kartennummer ist oft nicht eindeutig (viele Drucke). Dann gibt es nur einen Preis, wenn genau eine Karte passt.

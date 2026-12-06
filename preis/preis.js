@@ -362,6 +362,8 @@ function loadData(file) {
   return dataCache.get(file);
 }
 
+const median = (xs) => { const a = [...xs].sort((x, y) => x - y), m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+
 function combine(source, currency, list, url) {
   if (!list.length) return null;
   const vals = (k) => list.map((x) => x[k]).filter((v) => v != null);
@@ -369,10 +371,11 @@ function combine(source, currency, list, url) {
   const e = {
     source, currency, url,
     low: lows.length ? Math.min(...lows) : null,
-    avg: avgs.length ? avgs.reduce((a, b) => a + b, 0) / avgs.length : null,
+    // Median statt Mittelwert: eine teure Sonderversion (z.B. Enchanted, Alt-Art) verzerrt sonst alles
+    avg: avgs.length ? median(avgs) : null,
     high: highs.length ? Math.max(...highs) : null,
   };
-  if (list.length > 1) e.note = `${list.length} Drucke zusammengefasst`;
+  if (list.length > 1) e.note = `${list.length} Drucke zusammengefasst (Ø = Median)`;
   return e;
 }
 
