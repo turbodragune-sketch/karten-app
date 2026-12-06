@@ -100,7 +100,9 @@ export function extractHints(o) {
   const mset = t.match(/\b([A-Z0-9]{3,5})\s?[•·*]\s?(EN|DE|FR|IT|ES|PT|JA)\b/); if (mset) { h.setCode = mset[1].toLowerCase(); h.lang = mset[2].toLowerCase(); }
   // Namenskandidaten: Zeilen im oberen Drittel, größte Schrift zuerst
   const top = o.lines.filter((l) => l.y < o.height * 0.4 && /[A-Za-zÄÖÜäöüß]{3,}/.test(l.text) && l.conf > 30);
-  const pool = (top.length ? top : o.lines).slice().sort((a, b) => b.h - a.h || a.y - b.y);
+  const letters = (t) => (t.match(/[A-Za-zÄÖÜäöüß]/g) || []).length;
+  const rank = (l) => l.h * Math.min(1, letters(l.text) / 4) * (l.conf / 100) * (l.y < o.height * 0.18 ? 1.3 : 1);
+  const pool = (top.length ? top : o.lines).slice().sort((a, b) => rank(b) - rank(a));
   const names = [];
   for (const l of pool) {
     const c = clean(l.text);
@@ -158,10 +160,18 @@ async function lookupMtg(h) {
   for (const n of h.names.slice(0, 4)) {
     if (out.length && out[0].score >= 0.9) break;
     let c = await getJson('https://api.scryfall.com/cards/named?fuzzy=' + encodeURIComponent(n));
-    if (c?.object === 'card') { out.push({ card: fromScryfall(c), score: sim(n, c.name) - 0.01 }); continue; }
+    if (c?.object === 'card') {
+      let sc = sim(n, c.name);
+      if (sc < 0.6) { // evtl. fremdsprachiger Name (z.B. Blitzschlag): gedruckten Namen prüfen
+        const f = await getJson('https://api.scryfall.com/cards/search?unique=prints&q=' + encodeURIComponent(`!"${c.name}" lang:any`));
+        const hit = (f?.data || []).map((x) => ({ x, s: sim(n, x.printed_name || x.name) })).sort((a, b) => b.s - a.s)[0];
+        if (hit && hit.s > sc) { out.push({ card: fromScryfall(hit.x), score: hit.s }); continue; }
+      }
+      out.push({ card: fromScryfall(c), score: sc - 0.01 }); continue;
+    }
     for (const lang of ['de', 'any']) {
       const s = await getJson('https://api.scryfall.com/cards/search?unique=prints&q=' + encodeURIComponent(`${n} lang:${lang}`));
-      for (const x of (s?.data || []).slice(0, 6)) out.push({ card: fromScryfall(x), score: Math.max(sim(n, x.printed_name), sim(n, x.name), 0.7) });
+      for (const x of (s?.data || []).slice(0, 6)) out.push({ card: fromScryfall(x), score: Math.max(sim(n, x.printed_name), sim(n, x.name)) });
       if (s?.data?.length) break;
     }
   }
@@ -197,10 +207,27 @@ async function fromTcgdex(lang, brief) {
     _words: [c.description, c.illustrator, ...(c.attacks || []).map((a) => a.name + ' ' + (a.effect || '')), ...(c.abilities || []).map((a) => a.name)].filter(Boolean).join(' '),
   };
 }
-async function lookupPokemon(h) {
+let setsP = null;
+async function pokemonByNumber(h) {
+  if (!h.number || !h.total) return [];
+  setsP = setsP || getJson('https://api.tcgdex.net/v2/de/sets');
+  const sets = (await setsP) || [];
+  const hits = sets.filter((x) => String(x.cardCount?.official) === h.total).slice(0, 6);
   const out = [];
+  for (const st of hits) {
+    for (const id of [`${st.id}-${h.number}`, `${st.id}-${h.number.padStart(3, '0')}`]) {
+      const card = await fromTcgdex('de', { id });
+      if (card) { const s = Math.max(...h.names.map((n) => sim(n, card.name)), 0); out.push({ card, score: 0.75 + 0.25 * s + 0.2 * overlap(h.text, card._words) }); break; }
+    }
+  }
+  return out;
+}
+async function lookupPokemon(h) {
+  const out = await pokemonByNumber(h);
+  if (out.some((x) => x.score >= 0.9)) return out;
   for (const lang of ['de', 'en']) {
-    for (const n of h.names.slice(0, 3)) {
+    for (const n of h.names.slice(0, 4)) {
+      if (n.length < 4) continue;
       const list = await getJson(`https://api.tcgdex.net/v2/${lang}/cards?name=${encodeURIComponent(n)}`);
       if (!Array.isArray(list) || !list.length) continue;
       let cands = list.map((b) => ({ b, s: sim(n, b.name) }));
@@ -262,6 +289,7 @@ export const SUPPORTED = Object.keys(LOOKUPS);
 export async function findCards(hints, games) {
   const tried = [...new Set(games.filter((g) => LOOKUPS[g]))];
   if (!tried.length) tried.push('mtg', 'pokemon', 'yugioh');
+  // nur die erkannte Kartenart (+ ggf. zweite) durchsuchen, damit Störtext keine falschen Spiele trifft
   let all = [];
   for (const g of tried) {
     const r = await LOOKUPS[g](hints).catch(() => []);
@@ -270,7 +298,7 @@ export async function findCards(hints, games) {
   }
   const seen = new Set();
   all = all.sort((a, b) => b.score - a.score).filter((x) => { const k = [x.card.game, x.card.setCode, x.card.number, x.card.name, x.card.language].join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
-  return all.slice(0, 12);
+  return all.filter((x) => x.score >= 0.5).slice(0, 12);
 }
 
 export async function recognizeFree(img, { onProgress, onStep } = {}) {
