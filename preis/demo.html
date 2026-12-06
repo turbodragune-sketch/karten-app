@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Preisanzeige – Test</title>
+<style>
+  body{font:16px system-ui,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}
+  h1{font-size:20px}
+  label{display:block;margin:8px 0 2px;font-size:13px;color:#555}
+  input,select{width:100%;padding:8px;font:inherit;box-sizing:border-box}
+  .row{display:flex;gap:8px}.row>div{flex:1}
+  button.go{margin-top:12px;padding:10px 16px;font:inherit;background:#1f6feb;color:#fff;border:0;border-radius:8px;cursor:pointer}
+  .price{font-size:32px;font-weight:700;margin:16px 0 4px}
+  table{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}
+  td,th{border-bottom:1px solid #eee;padding:6px 4px;text-align:left}
+  .muted{color:#777;font-size:13px}
+</style>
+</head>
+<body>
+<h1>Preisanzeige testen</h1>
+<p class="muted">Gibt eine Karte manuell ein, so wie sie später der Scanner liefert.</p>
+
+<div id="switch"></div>
+
+<label>Kartenart</label>
+<select id="game">
+  <option value="mtg">Magic: The Gathering</option>
+  <option value="pokemon">Pokémon</option>
+  <option value="yugioh">Yu-Gi-Oh!</option>
+  <option value="lorcana">Lorcana (noch keine Quelle)</option>
+</select>
+<label>Kartenname</label>
+<input id="name" value="Lightning Bolt">
+<div class="row">
+  <div><label>Set-Code (optional)</label><input id="setCode" placeholder="z.B. 2XM, swsh3, LOB"></div>
+  <div><label>Nummer (optional)</label><input id="number" placeholder="z.B. 141, 20/189, EN005"></div>
+</div>
+<label><input type="checkbox" id="foil" style="width:auto"> Foil / Holo</label>
+<button class="go" id="go">Preis suchen</button>
+
+<div class="price" id="price"></div>
+<div class="muted" id="range"></div>
+<table id="sources"></table>
+
+<script type="module">
+  import Preis from "./preis.js";
+  const $ = (id) => document.getElementById(id);
+  let last = null;
+
+  function show() {
+    if (!last) { $("price").textContent = "Kein Preis gefunden"; $("range").textContent = ""; $("sources").innerHTML = ""; return; }
+    const p = Preis.pick(last);
+    $("price").textContent = p.label;
+    const f = (v) => Preis.formatPrice(v, last.currency);
+    $("range").textContent = `Tief ${f(last.low)} · Ø ${f(last.avg)} · Hoch ${f(last.high)} · ${last.sources.length} Quelle(n)`;
+    $("sources").innerHTML = "<tr><th>Quelle</th><th>Tief</th><th>Ø/Preis</th><th>Hoch</th></tr>" +
+      last.sources.map((s) => `<tr><td>${s.url ? `<a href="${s.url}" target="_blank" rel="noopener">${s.source}</a>` : s.source}${s.originalCurrency ? " <span class='muted'>(USD umgerechnet)</span>" : ""}</td><td>${f(s.low)}</td><td>${f(s.avg ?? s.price)}</td><td>${f(s.high)}</td></tr>`).join("");
+  }
+
+  Preis.renderModeSwitch($("switch"), show);
+
+  $("go").addEventListener("click", async () => {
+    $("price").textContent = "Suche …";
+    const card = { game: $("game").value, name: $("name").value.trim(), setCode: $("setCode").value.trim() || undefined, number: $("number").value.trim() || undefined, foil: $("foil").checked };
+    last = await Preis.getPrices(card, { noCache: true });
+    show();
+  });
+</script>
+</body>
+</html>

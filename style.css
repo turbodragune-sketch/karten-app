@@ -1,0 +1,96 @@
+/*
+VOICE: ein Werkzeug für Sammler, ruhig und präzise, mit etwas Spieltisch-Gefühl.
+IDEA: der grüne Filz eines Spieltischs, auf dem die Karte liegt, plus Preisschild wie im Kartenladen.
+PICTURE: das Scanbild selbst, groß, mit erkannter Kartenart als Überschrift und Preisschild.
+COLOUR and TYPE: Filzgrün #0f3b2e, Papier #f4efe2, Akzent Koralle #ff6b4a; Archivo + Inter.
+LAYOUT: eine Spalte am Handy, ab 900px Scanner links, Profil rechts.
+*/
+:root{color-scheme:light dark;
+  --felt:#0f3b2e;--felt2:#155240;--paper:light-dark(#f4efe2,#0b1f19);--card:light-dark(#fffdf7,#12302a);
+  --ink:light-dark(#14211c,#eef2ec);--muted:light-dark(#5b6a63,#9fb2a9);--line:light-dark(#d9d2bf,#24453b);
+  --accent:#ff6b4a;--ok:#2f9e6b;--warn:#c98a12}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Archivo,Inter,sans-serif;line-height:1.08;text-wrap:balance;margin:0}
+button,input,select{font:inherit}
+.top{background:var(--felt);color:#f4efe2;padding:10px max(4vw,14px);display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:5}
+.brand{display:flex;gap:10px;align-items:center;font:800 19px Archivo,sans-serif}
+.tabs{display:flex;gap:4px;flex-wrap:wrap}
+.tabs button{background:none;border:0;color:#cfe0d6;padding:10px 12px;border-radius:8px;min-height:44px;cursor:pointer}
+.tabs button[aria-selected=true]{background:var(--felt2);color:#fff;font-weight:600}
+.badge{background:var(--accent);color:#fff;border-radius:99px;padding:0 7px;font-size:13px;margin-left:4px}
+main{max-width:1240px;margin:0 auto;padding:clamp(14px,3vw,36px) max(4vw,14px) 60px}
+#view-scan{display:grid;gap:28px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){#view-scan{grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:start}#keyHint{grid-column:1/-1}}
+.notice{background:light-dark(#fff1dc,#3a2a0d);border:1px solid var(--warn);padding:12px 14px;border-radius:10px}
+.link{background:none;border:0;color:inherit;text-decoration:underline;font-weight:600;cursor:pointer;padding:0}
+.scan-title{font-size:clamp(26px,4.4vw,40px)}
+.scan-sub{color:var(--muted);margin:6px 0 14px}
+.stage{position:relative;background:radial-gradient(120% 90% at 30% 20%,var(--felt2),var(--felt));border-radius:16px;aspect-ratio:3/4;max-height:68vh;width:100%;display:grid;place-items:center;overflow:hidden;box-shadow:inset 0 0 0 1px #0004,0 10px 30px -18px #000}
+.stage img{width:100%;height:100%;object-fit:contain;padding:14px;filter:drop-shadow(0 12px 18px #0007)}
+.placeholder{display:grid;justify-items:center;gap:12px;color:#cfe0d6;text-align:center;padding:24px;font-size:15px}
+.scanning{position:absolute;inset:0;pointer-events:none}
+.beam{position:absolute;left:6%;right:6%;height:3px;background:var(--accent);box-shadow:0 0 18px 4px #ff6b4a99;animation:sweep 1.8s ease-in-out infinite alternate}
+@keyframes sweep{from{top:8%}to{top:92%}}
+@media(prefers-reduced-motion:reduce){.beam{animation:none;top:50%}}
+.price-tag{position:absolute;right:14px;bottom:14px;background:#f4efe2;color:#14211c;border-radius:10px;padding:8px 14px 8px 18px;display:grid;justify-items:end;box-shadow:0 8px 20px -8px #000a;clip-path:polygon(12px 0,100% 0,100% 100%,12px 100%,0 50%)}
+.pv{font:800 clamp(24px,5vw,34px)/1 Archivo,sans-serif;white-space:nowrap}
+.pl{font-size:13px;color:#5b6a63}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-weight:600;cursor:pointer}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn:focus-visible,.tabs button:focus-visible,.mode-switch button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.btn.small{min-height:38px;padding:0 12px;font-size:14px}
+.mode-switch{display:flex;gap:0;margin-top:12px;border:1px solid var(--line);border-radius:10px;overflow:hidden;width:max-content;max-width:100%}
+.mode-switch button{border:0;background:var(--card);color:var(--ink);padding:0 14px;min-height:42px;cursor:pointer;font-size:15px}
+.mode-switch button[aria-pressed=true]{background:var(--felt);color:#fff;font-weight:600}
+.status{color:var(--muted);min-height:1.5em;margin:10px 0 0}
+.status.err{color:#d23b1f}
+.profile{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:clamp(16px,2.5vw,28px)}
+.kind{display:inline-block;background:var(--felt);color:#fff;border-radius:99px;padding:3px 12px;font-size:14px;font-weight:600}
+.profile h2{font-size:clamp(26px,3.6vw,36px);margin:10px 0 4px}
+.profile .set{color:var(--muted);margin:0 0 16px}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:0}
+.facts div{background:var(--card);padding:10px 12px;box-shadow:0 0 0 1px var(--line)}
+.facts dt{font-size:13px;color:var(--muted)}
+.facts dd{margin:2px 0 0;font-weight:600}
+.profile h3{font-size:19px;margin:22px 0 8px}
+.cond{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.grade{font:800 22px Archivo,sans-serif;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:4px 12px}
+.meter{flex:1 1 160px;height:10px;border-radius:99px;background:var(--line);overflow:hidden}
+.meter i{display:block;height:100%;background:linear-gradient(90deg,#d23b1f,#c98a12,#2f9e6b)}
+.prices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.prices div{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.prices div.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
+.prices b{display:block;font:800 22px Archivo,sans-serif;white-space:nowrap}
+.prices span{font-size:13px;color:var(--muted)}
+table.src{width:100%;border-collapse:collapse;margin-top:10px;font-size:15px}
+.src th,.src td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line)}
+.src td.n{text-align:right;white-space:nowrap}
+.src a{color:inherit}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.refine{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.refine input{flex:1 1 220px;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--paper);color:var(--ink)}
+.coll-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px}
+.coll-head h2{font-size:clamp(26px,4vw,36px)}
+.search{width:100%;min-height:46px;margin:14px 0;border:1px solid var(--line);border-radius:10px;padding:0 14px;background:var(--card);color:var(--ink)}
+.coll-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px}
+.ci{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;cursor:pointer;text-align:left;padding:0;color:inherit;display:flex;flex-direction:column}
+.ci img{width:100%;aspect-ratio:3/4;object-fit:cover;background:var(--felt)}
+.ci .t{padding:8px 10px}
+.ci b{display:block;font-size:15px;line-height:1.25}
+.ci span{font-size:13px;color:var(--muted)}
+.ci .p{font-weight:700;color:var(--ink)}
+.empty{grid-column:1/-1;text-align:center;color:var(--muted);padding:40px 10px}
+.settings{display:grid;gap:18px;max-width:560px;margin-top:14px}
+.settings label{display:grid;gap:6px;font-weight:600}
+.settings input,.settings select{min-height:46px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--card);color:var(--ink);font-weight:400;font-size:16px}
+.settings small{font-weight:400;color:var(--muted);font-size:13px}
+fieldset{border:0;padding:0;margin:0}legend{font-weight:600}
+.about{margin-top:28px;max-width:640px}.about summary{cursor:pointer;font-weight:600}
+@media(max-width:600px){.prices b{font-size:18px}.top{position:static}.tabs button{padding:8px 9px;font-size:15px}.brand{font-size:17px}}
+.mode-switch .preis-switch{display:flex;border:0;border-radius:0;padding:0;background:none;font:inherit}
+.mode-switch .preis-switch button{border-radius:0;background:var(--card);color:var(--ink);padding:0 14px;min-height:42px;font-size:15px}
+.mode-switch .preis-switch button[aria-pressed=true]{background:var(--felt);color:#fff;font-weight:600}

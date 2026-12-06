@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0f3b2e">
+<title>Karten-Scanner</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><rect x="7" y="3" width="18" height="26" rx="3" fill="#f4efe2" transform="rotate(-8 16 16)"/><rect x="9" y="5" width="18" height="26" rx="3" fill="#ff6b4a" transform="rotate(6 16 16)"/></svg>Karten-Scanner</div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-view="scan" aria-selected="true">Scannen</button>
+    <button role="tab" data-view="sammlung" aria-selected="false">Sammlung <span id="countBadge" class="badge">0</span></button>
+    <button role="tab" data-view="einstellungen" aria-selected="false">Einstellungen</button>
+  </nav>
+</header>
+
+<main>
+  <!-- SCAN -->
+  <section id="view-scan" class="view">
+    <div id="keyHint" class="notice" hidden>
+      Für die Erkennung braucht die App einen Claude-API-Schlüssel. <button class="link" data-goto="einstellungen">Jetzt in den Einstellungen eintragen</button>
+    </div>
+
+    <div class="scanner">
+      <h1 id="scanTitle" class="scan-title">Karte scannen</h1>
+      <p id="scanSub" class="scan-sub">Foto aufnehmen oder Bild wählen. Die App erkennt die Kartenart selbst.</p>
+
+      <div class="stage" id="stage">
+        <img id="preview" alt="" hidden>
+        <div id="placeholder" class="placeholder">
+          <svg viewBox="0 0 120 160" width="96" aria-hidden="true"><rect x="10" y="10" width="100" height="140" rx="10" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="8 7"/><circle cx="60" cy="70" r="16" fill="none" stroke="currentColor" stroke-width="3"/><path d="M44 50h-6v-6M76 50h6v-6M44 90h-6v6M76 90h6v6" fill="none" stroke="currentColor" stroke-width="3"/></svg>
+          <span>Karte flach hinlegen, gut ausleuchten, ohne Spiegelung</span>
+        </div>
+        <div id="scanning" class="scanning" hidden><div class="beam"></div></div>
+        <div id="priceTag" class="price-tag" hidden>
+          <span id="priceValue" class="pv">–</span>
+          <span id="priceLabel" class="pl">Durchschnitt</span>
+        </div>
+      </div>
+
+      <div class="actions">
+        <label class="btn primary">
+          <input id="camInput" type="file" accept="image/*" capture="environment" hidden>
+          Foto aufnehmen
+        </label>
+        <label class="btn">
+          <input id="fileInput" type="file" accept="image/*" hidden>
+          Bild wählen
+        </label>
+      </div>
+      <div id="modeSwitch" class="mode-switch" aria-label="Angezeigter Preis"></div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </div>
+
+    <article id="profile" class="profile" hidden></article>
+  </section>
+
+  <!-- SAMMLUNG -->
+  <section id="view-sammlung" class="view" hidden>
+    <div class="coll-head">
+      <h2>Meine Sammlung</h2>
+      <p id="collSum" class="muted"></p>
+    </div>
+    <input id="collSearch" class="search" type="search" placeholder="In der Sammlung suchen">
+    <div id="collList" class="coll-list"></div>
+  </section>
+
+  <!-- EINSTELLUNGEN -->
+  <section id="view-einstellungen" class="view" hidden>
+    <h2>Einstellungen</h2>
+    <form id="settingsForm" class="settings">
+      <label>Claude-API-Schlüssel
+        <input id="apiKey" type="password" autocomplete="off" placeholder="sk-ant-…">
+        <small>Wird nur in diesem Browser gespeichert und direkt an api.anthropic.com geschickt. Einen Schlüssel gibt es unter console.anthropic.com. Jeder Scan kostet grob 2 bis 8 Cent (Bilderkennung plus Websuche).</small>
+      </label>
+      <label>Modell
+        <select id="model">
+          <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (empfohlen)</option>
+          <option value="claude-opus-5-5">Claude Opus 5.5 (genauer, teurer)</option>
+          <option value="claude-haiku-5-5">Claude Haiku 5.5 (schnell, günstig)</option>
+        </select>
+      </label>
+      <label>Max. Websuchen pro Scan
+        <input id="maxSearch" type="number" min="1" max="10" value="5">
+      </label>
+      <fieldset>
+        <legend>Angezeigter Preis beim Scan</legend>
+        <div id="modeSwitch2" class="mode-switch"></div>
+      </fieldset>
+      <div class="actions">
+        <button class="btn primary" type="submit">Speichern</button>
+        <button class="btn" type="button" id="testKey">Schlüssel testen</button>
+      </div>
+      <p id="settingsStatus" class="status" role="status"></p>
+    </form>
+    <details class="about">
+      <summary>Annahmen dieser ersten Version</summary>
+      <ul>
+        <li>Erkennung und Zustandsschätzung macht Claude anhand des Fotos. Der Zustand ist eine Schätzung, kein offizielles Grading.</li>
+        <li>Preise für Magic, Pokémon und Yu-Gi-Oh kommen aus Scryfall, TCGdex (Cardmarket/TCGplayer) und YGOPRODeck. Für alle anderen Kartenarten sucht Claude im Netz (Cardmarket, TCGplayer, eBay verkaufte Angebote).</li>
+        <li>Preise in Euro. Dollar-Preise werden mit einem festen Kurs umgerechnet.</li>
+        <li>Die Sammlung liegt nur in diesem Browser.</li>
+      </ul>
+    </details>
+  </section>
+</main>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
