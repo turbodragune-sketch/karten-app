@@ -11,6 +11,7 @@ LAYOUT: eine Spalte am Handy, ab 900px Scanner links, Profil rechts.
   --accent:#ff6b4a;--ok:#2f9e6b;--warn:#c98a12}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:Archivo,Inter,sans-serif;line-height:1.08;text-wrap:balance;margin:0}
 button,input,select{font:inherit}
