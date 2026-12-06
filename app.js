@@ -9,6 +9,7 @@ const safeUrl = (u) => (typeof u === 'string' && /^https:\/\//i.test(u) ? u : nu
 
 const LS_SETTINGS = 'kartenapp.settings';
 const LS_COLL = 'kartenapp.sammlung';
+const LANGS = { de: 'Deutsch', en: 'Englisch', fr: 'Französisch', it: 'Italienisch', es: 'Spanisch', pt: 'Portugiesisch', ja: 'Japanisch', jp: 'Japanisch', ko: 'Koreanisch', zhs: 'Chinesisch', zht: 'Chinesisch', ru: 'Russisch' };
 const CONDITIONS = ['Mint', 'Near Mint', 'Excellent', 'Good', 'Light Played', 'Played', 'Poor'];
 const CM_SLUG = { mtg: 'Magic', pokemon: 'Pokemon', yugioh: 'YuGiOh', lorcana: 'Lorcana', onepiece: 'OnePiece', fab: 'FleshAndBlood', digimon: 'Digimon', swu: 'StarWarsUnlimited', dbs: 'DragonBallSuper' };
 
@@ -255,7 +256,7 @@ function renderProfile() {
   const facts = [
     ['Kartenart', c.gameLabel], ['Typ', c.typ], ['Serie / Set', c.setName ? c.setName + (c.setCode ? ` (${String(c.setCode).toUpperCase()})` : '') : ''], ['Jahr', c.year],
     ['Nummer', c.number], ['Seltenheit', c.rarity], ['Variante', [c.foil ? 'Foil' : '', c.variante].filter(Boolean).join(', ')],
-    ['Sprache', c.language], ['Illustrator', c.kuenstler], ['Englischer Name', c.nameEn && c.nameEn !== c.name ? c.nameEn : ''],
+    ['Sprache', LANGS[String(c.language || '').toLowerCase()] || c.language], ['Illustrator', c.kuenstler], ['Englischer Name', c.nameEn && c.nameEn !== c.name ? c.nameEn : ''],
   ].filter(([, v]) => v != null && v !== '' && v !== 'null');
   const conf = num(c.confidence);
   const cond = c.condition || '';
