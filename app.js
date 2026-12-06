@@ -1,22 +1,25 @@
-// Karten-Scanner – erste Version. Reines ES-Modul, kein Build-Schritt.
+// Karten-Scanner – reines ES-Modul, kein Build-Schritt.
+// Erkennung: kostenlos per Texterkennung + freie Datenbanken (Standard),
+// optional Google Gemini (Gratis-Kontingent) oder Claude (kostenpflichtig).
+import { recognizeFree, findCards, searchByName, GAME_LABELS, SUPPORTED } from './erkennung.js';
+
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const safeUrl = (u) => (typeof u === 'string' && /^https:\/\//i.test(u) ? u : null);
 
-const API_URL = 'https://api.anthropic.com/v1/messages';
-const API_VERSION = '2023-06-01';
 const LS_SETTINGS = 'kartenapp.settings';
 const LS_COLL = 'kartenapp.sammlung';
-const PRICE_GAMES = ['mtg', 'pokemon', 'yugioh']; // Preise kommen aus preis.js
+const CONDITIONS = ['Mint', 'Near Mint', 'Excellent', 'Good', 'Light Played', 'Played', 'Poor'];
+const CM_SLUG = { mtg: 'Magic', pokemon: 'Pokemon', yugioh: 'YuGiOh', lorcana: 'Lorcana', onepiece: 'OnePiece', fab: 'FleshAndBlood', digimon: 'Digimon', swu: 'StarWarsUnlimited', dbs: 'DragonBallSuper' };
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
 };
-let settings = Object.assign({ apiKey: '', model: 'claude-sonnet-5-5', maxSearch: 5 }, store.get(LS_SETTINGS, {}));
-let current = null; // { id?, card, prices, thumb, image, saved }
+let settings = Object.assign({ engine: 'free', geminiKey: '', geminiModel: 'gemini-3.8-flash', apiKey: '', model: 'claude-sonnet-5-5', maxSearch: 5 }, store.get(LS_SETTINGS, {}));
+let current = null; // { id?, card, prices, thumb, image, candidates, ocrText }
 
-/* ---------- Preis-Modul (aus dem Preis-Thread) mit Fallback ---------- */
+/* ---------- Preis-Modul (Preis-Thread) mit Fallback ---------- */
 const MODE_LABEL = { avg: 'Durchschnitt', high: 'Höchstpreis', low: 'Tiefstpreis' };
 const Fallback = (() => {
   const KEY = 'kartenapp.preismodus'; const fns = [];
@@ -54,11 +57,11 @@ document.querySelector('.tabs').addEventListener('click', (e) => { const b = e.t
 document.addEventListener('click', (e) => { const g = e.target.closest('[data-goto]'); if (g) show(g.dataset.goto); });
 
 /* ---------- Bilder ---------- */
-async function loadImage(file) {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = new Image(); img.src = url; await img.decode(); return img;
-  } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+async function loadImage(src) {
+  const isFile = typeof src !== 'string';
+  const url = isFile ? URL.createObjectURL(src) : src;
+  try { const img = new Image(); img.src = url; await img.decode(); return img; }
+  finally { if (isFile) setTimeout(() => URL.revokeObjectURL(url), 1000); }
 }
 function toJpeg(img, max, q) {
   const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
@@ -68,122 +71,136 @@ function toJpeg(img, max, q) {
   return c.toDataURL('image/jpeg', q);
 }
 
-/* ---------- Claude-Aufruf ---------- */
-const SYSTEM = `Du bist Experte für Sammelkarten aller Art: Trading Card Games (Magic: The Gathering, Pokémon, Yu-Gi-Oh!, One Piece, Disney Lorcana, Flesh and Blood, Digimon, Dragon Ball Super, Star Wars Unlimited, Weiß Schwarz, Union Arena u.a.), Sportkarten (Fußball, Basketball, Baseball, American Football, Eishockey, Formel 1; Panini, Topps, Upper Deck u.a.), Non-Sport-Karten und Sammelbilder.
-Aufgabe: Erkenne die Karte auf dem Foto so genau wie möglich (exakter Druck: Set/Serie, Nummer, Sprache, Variante, Foil/Holo/Parallel). Nutze die Websuche, um die Identifikation zu bestätigen, und gib Set-Erscheinungsjahr korrekt an.
-Schätze den Zustand anhand des Fotos nach Cardmarket-Skala (Mint, Near Mint, Excellent, Good, Light Played, Played, Poor) und begründe kurz (Ecken, Kanten, Oberfläche, Zentrierung). Sag ehrlich, wenn das Foto dafür nicht reicht.
-Antworte auf Deutsch. Gib am Ende GENAU EINEN Codeblock \`\`\`json ... \`\`\` mit diesem Objekt aus, ohne Kommentare:
-{"erkannt":true|false,"game":"mtg|pokemon|yugioh|onepiece|lorcana|fab|digimon|dbs|swu|sports|nonsport|<kurzname>","gameLabel":"Name der Kartenart, z.B. Magic: The Gathering","name":"Kartenname wie gedruckt","nameEn":"englischer Name falls anders, sonst null","motiv":"1-2 Sätze: was ist auf der Karte zu sehen","typ":"Kartentyp/Kategorie, z.B. Kreatur, Pokémon-Basis, Rookie Card","setName":"Set/Serie","setCode":"Setkürzel oder null (Magic: Scryfall-Setcode klein, z.B. 2xm; Pokémon: TCGdex-Set-ID, z.B. swsh3 oder sv03.5; Yu-Gi-Oh!: voller Druckcode, z.B. LOB-EN005)","number":"Kartennummer wie gedruckt, z.B. 019/189 oder 146, oder null","year":Jahr als Zahl oder null,"rarity":"Seltenheit oder null","language":"Sprache der Karte","foil":true|false,"variante":"z.B. Holo, Reverse Holo, 1. Edition, Parallel /99, sonst null","kuenstler":"Illustrator oder null","condition":"Mint|Near Mint|Excellent|Good|Light Played|Played|Poor","conditionScore":0-100,"conditionNote":"kurze Begründung","confidence":0.0-1.0,"alternativen":["andere mögliche Drucke"],"prices":null oder {"currency":"EUR","low":Zahl|null,"avg":Zahl|null,"high":Zahl|null,"sources":[{"source":"z.B. Cardmarket","url":"https://...","price":Zahl|null,"low":Zahl|null,"avg":Zahl|null,"high":Zahl|null}]},"hinweis":"optionaler kurzer Hinweis an den Nutzer"}
-PREISE: Wenn die Karte Magic, Pokémon oder Yu-Gi-Oh! ist, suche KEINE Preise und setze "prices": null (die App holt diese Preise selbst). Bei allen anderen Kartenarten suche aktuelle Marktpreise (bevorzugt Cardmarket, dann TCGplayer, eBay verkaufte Angebote, PSA/130point für Sportkarten) für den erkannten Druck in ungegradetem Zustand und rechne in Euro um. low = günstigstes seriöses Angebot/Verkauf, avg = typischer Durchschnitts-/Trendpreis, high = höchster seriöser Preis. Erfinde keine Preise: unbekannt = null.
-Wenn auf dem Foto keine Sammelkarte ist: "erkannt": false und kurzer "hinweis".`;
-
-const PRICE_SYSTEM = `Du recherchierst aktuelle Marktpreise für Sammelkarten. Suche im Netz (bevorzugt Cardmarket, TCGplayer, eBay verkaufte Angebote) nach dem genannten Druck in ungegradetem Zustand, rechne in Euro um und erfinde nichts. Antworte mit GENAU EINEM Codeblock \`\`\`json {"currency":"EUR","low":Zahl|null,"avg":Zahl|null,"high":Zahl|null,"sources":[{"source":"...","url":"https://...","price":Zahl|null,"low":Zahl|null,"avg":Zahl|null,"high":Zahl|null}]} \`\`\``;
-
-async function callClaude({ system, content, maxSearch }) {
-  if (!settings.apiKey) throw new Error('Kein API-Schlüssel eingetragen. Bitte in den Einstellungen hinterlegen.');
-  const messages = [{ role: 'user', content }];
-  const tools = maxSearch > 0 ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: maxSearch, user_location: { type: 'approximate', country: 'DE', timezone: 'Europe/Berlin' } }] : undefined;
-  const collected = [];
-  for (let round = 0; round < 4; round++) {
-    const res = await fetch(API_URL, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': settings.apiKey,
-        'anthropic-version': API_VERSION,
-        'anthropic-dangerous-direct-browser-access': 'true',
-      },
-      body: JSON.stringify({ model: settings.model, max_tokens: 4096, system, messages, ...(tools ? { tools } : {}) }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const msg = data?.error?.message || res.statusText;
-      if (res.status === 401) throw new Error('API-Schlüssel ungültig (401). Bitte in den Einstellungen prüfen.');
-      if (res.status === 429) throw new Error('Zu viele Anfragen (429). Bitte kurz warten und erneut versuchen.');
-      throw new Error(`Claude-Fehler ${res.status}: ${msg}`);
-    }
-    collected.push(...(data.content || []));
-    if (data.stop_reason === 'pause_turn') { messages.push({ role: 'assistant', content: data.content }); continue; }
-    break;
-  }
-  const text = collected.filter((b) => b.type === 'text').map((b) => b.text).join('');
-  const cites = [];
-  collected.forEach((b) => (b.citations || []).forEach((c) => { if (safeUrl(c.url) && !cites.some((x) => x.url === c.url)) cites.push({ url: c.url, title: c.title }); }));
-  return { text, cites };
-}
+/* ---------- KI (optional) ---------- */
+const AI_PROMPT = `Du bist Experte für Sammelkarten aller Art (Magic, Pokémon, Yu-Gi-Oh!, One Piece, Lorcana, Flesh and Blood, Digimon, Dragon Ball Super, Star Wars Unlimited, Sportkarten von Panini/Topps/Upper Deck, Non-Sport u.a.).
+Erkenne die Karte auf dem Foto so genau wie möglich und schätze den Zustand nach Cardmarket-Skala (Mint, Near Mint, Excellent, Good, Light Played, Played, Poor) anhand von Ecken, Kanten, Oberfläche, Zentrierung.
+Antworte auf Deutsch, NUR mit einem JSON-Objekt:
+{"erkannt":true|false,"game":"mtg|pokemon|yugioh|lorcana|onepiece|fab|digimon|dbs|swu|sports|nonsport|<kurzname>","gameLabel":"Name der Kartenart","name":"Kartenname wie gedruckt","nameEn":"englischer Name oder null","motiv":"1-2 Sätze, was zu sehen ist","typ":"Kartentyp","setName":"Set/Serie","setCode":"Setkürzel (Magic: Scryfall-Code klein; Pokémon: TCGdex-ID wie swsh3; Yu-Gi-Oh: Druckcode wie LOB-EN005) oder null","number":"Nummer wie gedruckt oder null","year":Zahl oder null,"rarity":"oder null","language":"Sprache","foil":true|false,"variante":"oder null","kuenstler":"oder null","condition":"Mint|Near Mint|Excellent|Good|Light Played|Played|Poor","conditionScore":0-100,"conditionNote":"kurze Begründung","confidence":0.0-1.0,"hinweis":"optional"}`;
 
 function parseJson(text) {
   const m = text.match(/```json\s*([\s\S]*?)```/i);
-  let raw = m ? m[1] : text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
-  try { return JSON.parse(raw); } catch { throw new Error('Die Antwort der Erkennung war nicht lesbar. Bitte erneut versuchen.'); }
+  const raw = m ? m[1] : text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
+  try { return JSON.parse(raw); } catch { throw new Error('Die Antwort der KI war nicht lesbar. Bitte erneut versuchen.'); }
 }
+
+async function callGemini(imageDataUrl, hint) {
+  if (!settings.geminiKey) throw new Error('Kein Gemini-Schlüssel eingetragen (Einstellungen).');
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(settings.geminiModel)}:generateContent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': settings.geminiKey },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ inline_data: { mime_type: 'image/jpeg', data: imageDataUrl.split(',')[1] } }, { text: AI_PROMPT + (hint ? `\nHinweis vom Nutzer: ${hint}` : '') }] }],
+      generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 429) throw new Error('Gemini-Tageslimit erreicht (429). Die kostenlose Texterkennung funktioniert weiterhin.');
+    if (res.status === 400 || res.status === 403) throw new Error('Gemini-Schlüssel ungültig oder Modell nicht verfügbar: ' + (data?.error?.message || res.status));
+    throw new Error('Gemini-Fehler ' + res.status + ': ' + (data?.error?.message || ''));
+  }
+  const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+  return parseJson(text);
+}
+
+async function callClaude(imageDataUrl, hint) {
+  if (!settings.apiKey) throw new Error('Kein Claude-Schlüssel eingetragen (Einstellungen).');
+  const content = [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: imageDataUrl.split(',')[1] } }, { type: 'text', text: AI_PROMPT + (hint ? `\nHinweis vom Nutzer: ${hint}` : '') }];
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': settings.apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+    body: JSON.stringify({ model: settings.model, max_tokens: 2048, messages: [{ role: 'user', content }] }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(res.status === 401 ? 'Claude-Schlüssel ungültig (401).' : `Claude-Fehler ${res.status}: ${data?.error?.message || ''}`);
+  return parseJson((data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join(''));
+}
+
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : (typeof v === 'string' && isFinite(parseFloat(v)) ? parseFloat(v) : null));
 function normPrices(p) {
   if (!p || typeof p !== 'object') return null;
   const out = { currency: p.currency || 'EUR', low: num(p.low), avg: num(p.avg), high: num(p.high), sources: Array.isArray(p.sources) ? p.sources : [], updatedAt: p.updatedAt || new Date().toISOString() };
-  if (out.low == null && out.avg == null && out.high == null) return null;
-  return out;
+  return out.low == null && out.avg == null && out.high == null ? null : out;
 }
 
 /* ---------- Ablauf: Scan ---------- */
 const ui = { title: $('#scanTitle'), sub: $('#scanSub'), status: $('#status'), img: $('#preview'), ph: $('#placeholder'), scan: $('#scanning'), tag: $('#priceTag'), profile: $('#profile') };
 function setStatus(t, err) { ui.status.textContent = t || ''; ui.status.classList.toggle('err', !!err); }
 
-async function handleFile(file, hint) {
+async function handleFile(file) {
   if (!file) return;
   let img;
   try { img = await loadImage(file); } catch { return setStatus('Das Bild konnte nicht geladen werden.', true); }
-  const image = toJpeg(img, 1400, 0.86);
-  const thumb = toJpeg(img, 360, 0.75);
-  current = { card: null, prices: null, image, thumb, saved: false };
-  ui.img.src = image; ui.img.hidden = false; ui.ph.hidden = true; ui.tag.hidden = true; ui.profile.hidden = true;
-  await recognize(hint);
+  current = { card: null, prices: null, image: toJpeg(img, 1600, 0.9), thumb: toJpeg(img, 360, 0.75), candidates: [] };
+  ui.img.src = current.image; ui.img.hidden = false; ui.ph.hidden = true; ui.tag.hidden = true; ui.profile.hidden = true;
+  await recognize();
+}
+
+function aiHints(ai) {
+  const names = [ai.nameEn, ai.name].filter(Boolean);
+  const h = { names };
+  if (ai.number) { const m = String(ai.number).match(/(\d+)\s*\/\s*(\d+)/); h.number = (m ? m[1] : String(ai.number)).replace(/^0+(?=\d)/, ''); if (m) h.total = m[2]; }
+  if (ai.setCode) { if (/^[A-Z0-9]{2,5}-[A-Z]{0,2}\d{3}$/i.test(ai.setCode)) h.ygoCode = ai.setCode.toUpperCase(); else h.setCode = String(ai.setCode).toLowerCase(); }
+  return h;
 }
 
 async function recognize(hint) {
   if (!current?.image) return;
-  ui.title.textContent = 'Erkenne Karte …'; ui.sub.textContent = 'Claude prüft das Bild und sucht im Netz nach dem passenden Druck.';
-  ui.scan.hidden = false; setStatus('Erkennung läuft, das dauert meist 15 bis 40 Sekunden.');
+  const engine = settings.engine;
+  ui.title.textContent = 'Erkenne Karte …';
+  ui.sub.textContent = engine === 'free' ? 'Texterkennung auf deinem Gerät, dann Abgleich mit freien Kartendatenbanken.' : 'Die KI prüft das Bild.';
+  ui.scan.hidden = false; setStatus('Erkennung läuft …');
   try {
-    const content = [
-      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: current.image.split(',')[1] } },
-      { type: 'text', text: 'Bitte erkenne diese Sammelkarte und erstelle das Kartenprofil.' + (hint ? ` Hinweis vom Nutzer: ${hint}` : '') },
-    ];
-    const { text, cites } = await callClaude({ system: SYSTEM, content, maxSearch: Number(settings.maxSearch) || 5 });
-    const card = parseJson(text);
-    card.cites = cites;
-    current.card = card;
-    if (card.erkannt === false) {
-      ui.title.textContent = 'Keine Sammelkarte erkannt';
-      ui.sub.textContent = card.hinweis || 'Bitte ein schärferes Foto der Vorderseite versuchen.';
+    if (engine === 'free') {
+      const img = await loadImage(current.image);
+      const r = await recognizeFree(img, {
+        onStep: (t) => setStatus(t),
+        onProgress: (p, s) => setStatus(p != null ? `Lese den Text auf der Karte … ${Math.round(p * 100)} %` : (s === 'loading language traineddata' ? 'Lade Texterkennung (nur beim ersten Mal, ca. 10 MB) …' : 'Bereite Texterkennung vor …')),
+      });
+      current.ocrText = r.ocrText; current.detected = r.detected; current.candidates = r.candidates;
+      const best = r.candidates[0];
+      if (best && best.score >= 0.55) current.card = { ...best.card, confidence: Math.min(1, best.score), condition: null };
+      else current.card = null;
+    } else {
+      const ai = engine === 'gemini' ? await callGemini(current.image, hint) : await callClaude(current.image, hint);
+      if (ai.erkannt === false) { current.card = { erkannt: false, hinweis: ai.hinweis }; }
+      else {
+        setStatus('Gleiche mit der Kartendatenbank ab …');
+        const g = String(ai.game || '').toLowerCase();
+        const cands = SUPPORTED.includes(g) ? await findCards(aiHints(ai), [g]) : [];
+        current.candidates = cands;
+        const best = cands[0];
+        // KI-Daten (Zustand, Motiv) behalten, Datenbankdaten (exakter Druck, Bild) bevorzugen
+        current.card = best && best.score >= 0.6 ? { ...ai, ...best.card, motiv: best.card.motiv || ai.motiv, condition: ai.condition, conditionScore: ai.conditionScore, conditionNote: ai.conditionNote, confidence: ai.confidence } : { ...ai, gameLabel: ai.gameLabel || GAME_LABELS[g] || 'Sammelkarte' };
+      }
+    }
+    if (!current.card || current.card.erkannt === false) {
+      ui.title.textContent = 'Karte nicht sicher erkannt';
+      ui.sub.textContent = current.candidates?.length ? 'Wähle unten die richtige Karte aus oder suche nach dem Namen.' : 'Gib den Kartennamen unten ein, dann suche ich in den Datenbanken.';
       setStatus(''); renderProfile(); return;
     }
-    renderHeading(); renderProfile();
-    setStatus('Karte erkannt. Preise werden geladen …');
-    await loadPrices(card.prices);
-    setStatus('');
+    await selectCard(current.card);
   } catch (e) {
     ui.title.textContent = 'Erkennung fehlgeschlagen'; ui.sub.textContent = '';
-    setStatus(e.message || String(e), true);
+    setStatus(e.message || String(e), true); current.card = null; renderProfile();
   } finally { ui.scan.hidden = true; }
 }
 
-async function loadPrices(webPrices) {
+async function selectCard(card) {
+  current.card = card; current.prices = null; current.loadingPrices = true;
+  renderHeading(); renderPriceTag(); renderProfile();
+  setStatus('Karte erkannt. Preise werden geladen …');
+  await loadPrices();
+  setStatus('');
+}
+
+async function loadPrices() {
   const card = current.card; let prices = null;
-  const mod = P();
-  if (mod && typeof mod.fetchPrices === 'function') {
-    try { prices = normPrices(await mod.fetchPrices({ game: card.game, name: card.nameEn || card.name, nameLocal: card.name, setCode: card.setCode, setName: card.setName, number: card.number, foil: !!card.foil, language: card.language, year: card.year })); } catch (e) { console.warn('preis.js', e); }
+  const fp = P().fetchPrices;
+  if (typeof fp === 'function') {
+    try { prices = normPrices(await fp({ game: card.game, name: card.nameEn || card.name, nameLocal: card.name, setCode: card.setCode, setName: card.setName, number: card.number, foil: !!card.foil, language: card.language, year: card.year })); } catch (e) { console.warn('preis.js', e); }
   }
-  if (!prices) prices = normPrices(webPrices);
-  if (!prices && PRICE_GAMES.includes(card.game)) {
-    setStatus('Preisquelle nicht erreichbar, suche Preise im Netz …');
-    try {
-      const desc = `${card.gameLabel}: ${card.name}${card.nameEn ? ` (${card.nameEn})` : ''}, Set ${card.setName || '?'}${card.setCode ? ` [${card.setCode}]` : ''}, Nr. ${card.number || '?'}, ${card.language || ''}${card.foil ? ', Foil' : ''}${card.variante ? ', ' + card.variante : ''}`;
-      const { text } = await callClaude({ system: PRICE_SYSTEM, content: [{ type: 'text', text: 'Aktuelle Preise für: ' + desc }], maxSearch: 3 });
-      prices = normPrices(parseJson(text));
-    } catch (e) { console.warn(e); }
-  }
-  current.prices = prices;
+  current.prices = prices; current.loadingPrices = false;
   renderPriceTag(); renderProfile();
   if (current.id) saveCurrent(true);
 }
@@ -194,47 +211,71 @@ const fmt = (v, cur = 'EUR') => (v == null ? '–' : new Intl.NumberFormat('de-D
 function renderHeading() {
   const c = current?.card; if (!c) return;
   ui.title.textContent = c.name || 'Unbekannte Karte';
-  const bits = [c.gameLabel, c.setName ? c.setName + (c.year ? ` (${c.year})` : '') : c.year].filter(Boolean);
-  ui.sub.textContent = bits.join(' · ');
+  ui.sub.textContent = [c.gameLabel, c.setName ? c.setName + (c.year ? ` (${c.year})` : '') : c.year].filter(Boolean).join(' · ');
 }
 function renderPriceTag() {
   if (!current?.card || current.card.erkannt === false) { ui.tag.hidden = true; return; }
   const r = P().pick(current.prices);
-  $('#priceValue').textContent = r.value == null ? 'kein Preis' : fmt(r.value, r.currency);
+  $('#priceValue').textContent = r.value == null ? (current.loadingPrices ? '…' : 'kein Preis') : fmt(r.value, r.currency);
   $('#priceLabel').textContent = r.label || '';
   ui.tag.hidden = false;
 }
 
+function marketLinks(c) {
+  const q = [c.nameEn || c.name, c.setName].filter(Boolean).join(' ');
+  const slug = CM_SLUG[c.game];
+  const links = [];
+  if (slug) links.push(['Cardmarket', `https://www.cardmarket.com/de/${slug}/Products/Search?searchString=${encodeURIComponent(c.nameEn || c.name)}`]);
+  links.push(['eBay (verkaufte Angebote)', `https://www.ebay.de/sch/i.html?_nkw=${encodeURIComponent(q)}&LH_Sold=1&LH_Complete=1`]);
+  if (c.link && safeUrl(c.link)) links.push([c.sourceDb || 'Kartendatenbank', c.link]);
+  return links.map(([n, u]) => `<a class="btn small" href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a>`).join('');
+}
+
+function candidatesHtml() {
+  const list = (current.candidates || []).filter((x) => x.card !== current.card).slice(0, 12);
+  if (!list.length) return '';
+  return `<h3>${current.card ? 'Andere mögliche Karten' : 'Mögliche Treffer'}</h3><div class="cands">${list.map((x, i) => `
+    <button type="button" class="cand" data-i="${(current.candidates || []).indexOf(x)}">${safeUrl(x.card.image) ? `<img src="${esc(x.card.image)}" alt="" loading="lazy">` : '<span class="noimg"></span>'}
+    <b>${esc(x.card.name)}</b><span>${esc([x.card.setName, x.card.number].filter(Boolean).join(' · '))}</span></button>`).join('')}</div>`;
+}
+const searchHtml = () => `<form class="refine" id="searchForm">
+    <input id="searchName" placeholder="Kartenname eingeben, z.B. Glurak oder Lightning Bolt" aria-label="Kartenname">
+    <select id="searchGame" aria-label="Kartenart"><option value="">Alle Kartenarten</option>${SUPPORTED.map((g) => `<option value="${g}">${esc(GAME_LABELS[g])}</option>`).join('')}</select>
+    <button class="btn small" type="submit">Suchen</button></form>`;
+
 function renderProfile() {
-  const c = current?.card; const el = ui.profile;
-  if (!c) { el.hidden = true; return; }
-  if (c.erkannt === false) {
-    el.innerHTML = `<p>${esc(c.hinweis || 'Auf dem Bild wurde keine Sammelkarte gefunden.')}</p>${refineHtml()}`;
+  const el = ui.profile; const c = current?.card;
+  if (!current) { el.hidden = true; return; }
+  if (!c || c.erkannt === false) {
+    el.innerHTML = `<p>${esc(c?.hinweis || 'Ich konnte die Karte nicht eindeutig zuordnen.')}</p>${candidatesHtml()}<h3>Karte suchen</h3>${searchHtml()}
+      ${current.ocrText ? `<details><summary>Gelesener Text</summary><pre class="small">${esc(current.ocrText)}</pre></details>` : ''}`;
     el.hidden = false; return;
   }
   const p = current.prices; const mode = P().getMode();
   const facts = [
-    ['Kartenart', c.gameLabel], ['Typ', c.typ], ['Serie / Set', c.setName + (c.setCode ? ` (${c.setCode})` : '')], ['Jahr', c.year],
+    ['Kartenart', c.gameLabel], ['Typ', c.typ], ['Serie / Set', c.setName ? c.setName + (c.setCode ? ` (${String(c.setCode).toUpperCase()})` : '') : ''], ['Jahr', c.year],
     ['Nummer', c.number], ['Seltenheit', c.rarity], ['Variante', [c.foil ? 'Foil' : '', c.variante].filter(Boolean).join(', ')],
     ['Sprache', c.language], ['Illustrator', c.kuenstler], ['Englischer Name', c.nameEn && c.nameEn !== c.name ? c.nameEn : ''],
   ].filter(([, v]) => v != null && v !== '' && v !== 'null');
   const conf = num(c.confidence);
-  const score = Math.max(0, Math.min(100, num(c.conditionScore) ?? 0));
+  const cond = c.condition || '';
+  const score = num(c.conditionScore) ?? (cond ? Math.round(100 - CONDITIONS.indexOf(cond) * 15) : 0);
   const srcRows = (p?.sources || []).map((s) => {
     const u = safeUrl(s.url); const name = esc(s.source || s.name || 'Quelle');
     const val = num(s.price) ?? num(s.avg) ?? num(s.low);
     return `<tr><td>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${name}</a>` : name}</td><td class="n">${fmt(val, p.currency)}</td></tr>`;
   }).join('');
-  const cites = (c.cites || []).slice(0, 6).map((x) => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title || x.url)}</a></li>`).join('');
   el.innerHTML = `
+    <div class="phead">${safeUrl(c.image) ? `<img class="official" src="${esc(c.image)}" alt="Offizielles Kartenbild">` : ''}<div>
     <span class="kind">${esc(c.gameLabel || 'Sammelkarte')}</span>
     <h2>${esc(c.name)}</h2>
-    <p class="set">${esc([c.setName, c.year].filter(Boolean).join(' · '))}${conf != null ? ` · Erkennungssicherheit ${Math.round(conf * 100)} %` : ''}</p>
-    ${c.motiv ? `<p>${esc(c.motiv)}</p>` : ''}
+    <p class="set">${esc([c.setName, c.year].filter(Boolean).join(' · '))}${conf != null ? ` · Trefferquote ${Math.round(conf * 100)} %` : ''}${c.sourceDb ? ` · Daten: ${esc(c.sourceDb)}` : ''}</p>
+    ${c.motiv ? `<p>${esc(c.motiv)}</p>` : ''}</div></div>
     <dl class="facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-    <h3>Zustand (Schätzung aus dem Foto)</h3>
-    <div class="cond"><span class="grade">${esc(c.condition || '–')}</span><span class="meter" aria-hidden="true"><i style="width:${score}%"></i></span></div>
-    ${c.conditionNote ? `<p class="muted">${esc(c.conditionNote)}</p>` : ''}
+    <h3>Zustand</h3>
+    <div class="cond"><select id="condSel" aria-label="Zustand">${['', ...CONDITIONS].map((x) => `<option value="${x}" ${x === cond ? 'selected' : ''}>${x || 'Nicht bewertet'}</option>`).join('')}</select>
+      <span class="meter" aria-hidden="true"><i style="width:${cond ? score : 0}%"></i></span></div>
+    <p class="muted small">${c.conditionNote ? esc(c.conditionNote) + ' (KI-Schätzung aus dem Foto)' : 'Wähle den Zustand selbst: Ecken, Kanten, Oberfläche und Zentrierung prüfen.'}</p>
     <h3>Preise im Netz</h3>
     ${p ? `<div class="prices">
       <div class="${mode === 'low' ? 'on' : ''}"><span>Tiefstpreis</span><b>${fmt(p.low, p.currency)}</b></div>
@@ -242,27 +283,39 @@ function renderProfile() {
       <div class="${mode === 'high' ? 'on' : ''}"><span>Höchstpreis</span><b>${fmt(p.high, p.currency)}</b></div>
     </div>
     ${srcRows ? `<table class="src"><thead><tr><th>Quelle</th><th class="n">Preis</th></tr></thead><tbody>${srcRows}</tbody></table>` : ''}
-    <p class="muted small">Stand ${esc(new Date(p.updatedAt).toLocaleString('de-DE'))}. Preise gelten meist für ungegradete Karten in gutem Zustand.</p>`
-    : `<p class="muted">${ui.scan.hidden ? 'Für diese Karte wurden keine verlässlichen Preise gefunden.' : 'Preise werden geladen …'}</p>`}
-    ${c.alternativen?.length ? `<h3>Andere mögliche Drucke</h3><ul>${c.alternativen.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
-    ${c.hinweis ? `<p class="muted">${esc(c.hinweis)}</p>` : ''}
-    ${cites ? `<details><summary>Quellen der Erkennung</summary><ul class="small">${cites}</ul></details>` : ''}
+    <p class="muted small">Stand ${esc(new Date(p.updatedAt).toLocaleString('de-DE'))}. Referenzpreise meist für Near Mint.</p>`
+    : `<p class="muted">${current.loadingPrices ? 'Preise werden geladen …' : 'Für diese Kartenart gibt es noch keine automatische Preisquelle. Hier kannst du direkt nachsehen:'}</p>`}
+    <div class="actions">${marketLinks(c)}</div>
     <div class="actions">
       <button class="btn primary" type="button" id="saveBtn">${current.id ? 'In der Sammlung gespeichert' : 'Zur Sammlung hinzufügen'}</button>
       <button class="btn" type="button" id="refreshBtn">Preise aktualisieren</button>
       ${current.id ? '<button class="btn" type="button" id="delBtn">Aus Sammlung entfernen</button>' : ''}
     </div>
-    ${refineHtml()}`;
+    ${candidatesHtml()}
+    <h3>Falsche Karte?</h3>${searchHtml()}`;
   el.hidden = false;
 }
-const refineHtml = () => `<form class="refine" id="refineForm"><input id="refineHint" placeholder="Falsch erkannt? Hinweis, z.B. „deutsche Version, Set Neo Genesis“" aria-label="Hinweis für die Erkennung"><button class="btn small" type="submit">Neu erkennen</button></form>`;
 
 ui.profile.addEventListener('click', async (e) => {
+  const cand = e.target.closest('.cand');
+  if (cand) { const x = current.candidates[Number(cand.dataset.i)]; if (x) { const keep = current.card ? { condition: current.card.condition, conditionScore: current.card.conditionScore, conditionNote: current.card.conditionNote } : {}; await selectCard({ ...x.card, ...keep, confidence: null }); ui.profile.scrollIntoView({ behavior: 'smooth' }); } return; }
   if (e.target.id === 'saveBtn' && !current.id) { saveCurrent(); renderProfile(); }
-  if (e.target.id === 'refreshBtn') { setStatus('Preise werden aktualisiert …'); current.prices = null; renderProfile(); await loadPrices(null); setStatus(''); }
+  if (e.target.id === 'refreshBtn') { current.prices = null; current.loadingPrices = true; setStatus('Preise werden aktualisiert …'); renderProfile(); await loadPrices(); setStatus(''); }
   if (e.target.id === 'delBtn') { removeItem(current.id); current.id = null; renderProfile(); }
 });
-ui.profile.addEventListener('submit', (e) => { if (e.target.id === 'refineForm') { e.preventDefault(); recognize($('#refineHint').value.trim()); } });
+ui.profile.addEventListener('change', (e) => {
+  if (e.target.id === 'condSel') { current.card.condition = e.target.value || null; current.card.conditionScore = null; renderProfile(); if (current.id) saveCurrent(true); }
+});
+ui.profile.addEventListener('submit', async (e) => {
+  if (e.target.id !== 'searchForm') return;
+  e.preventDefault();
+  const name = $('#searchName').value.trim(); if (!name) return;
+  setStatus('Suche …');
+  const r = await searchByName(name, $('#searchGame').value);
+  current.candidates = r;
+  if (r[0] && r[0].score >= 0.8) { await selectCard({ ...r[0].card, confidence: null }); }
+  else { setStatus(r.length ? 'Wähle die richtige Karte aus der Liste.' : 'Nichts gefunden. Bitte Schreibweise prüfen.'); renderProfile(); }
+});
 
 /* ---------- Sammlung ---------- */
 function coll() { return store.get(LS_COLL, []); }
@@ -291,25 +344,38 @@ $('#collSearch').addEventListener('input', renderCollection);
 $('#collList').addEventListener('click', (e) => {
   const b = e.target.closest('.ci'); if (!b) return;
   const x = coll().find((i) => i.id === b.dataset.id); if (!x) return;
-  current = { id: x.id, savedAt: x.savedAt, card: x.card, prices: x.prices, thumb: x.thumb, image: x.thumb };
+  current = { id: x.id, savedAt: x.savedAt, card: x.card, prices: x.prices, thumb: x.thumb, image: x.thumb, candidates: [] };
   ui.img.src = x.thumb; ui.img.hidden = false; ui.ph.hidden = true;
   show('scan'); renderHeading(); renderPriceTag(); renderProfile(); setStatus('');
 });
 
 /* ---------- Einstellungen ---------- */
-function fillSettings() { $('#apiKey').value = settings.apiKey; $('#model').value = settings.model; $('#maxSearch').value = settings.maxSearch; $('#keyHint').hidden = !!settings.apiKey; }
+function syncEngineFields() {
+  const e = $('#engine').value;
+  document.querySelectorAll('[data-engine]').forEach((el) => (el.hidden = el.dataset.engine !== e));
+}
+function fillSettings() {
+  $('#engine').value = settings.engine; $('#geminiKey').value = settings.geminiKey; $('#geminiModel').value = settings.geminiModel;
+  $('#apiKey').value = settings.apiKey; $('#model').value = settings.model; syncEngineFields();
+}
+$('#engine').addEventListener('change', syncEngineFields);
+function readSettings() {
+  return { ...settings, engine: $('#engine').value, geminiKey: $('#geminiKey').value.trim(), geminiModel: $('#geminiModel').value.trim() || 'gemini-3.8-flash', apiKey: $('#apiKey').value.trim(), model: $('#model').value };
+}
 $('#settingsForm').addEventListener('submit', (e) => {
-  e.preventDefault();
-  settings = { apiKey: $('#apiKey').value.trim(), model: $('#model').value, maxSearch: Math.max(1, Math.min(10, Number($('#maxSearch').value) || 5)) };
+  e.preventDefault(); settings = readSettings();
   $('#settingsStatus').textContent = store.set(LS_SETTINGS, settings) ? 'Gespeichert.' : 'Konnte nicht speichern (Browser-Speicher gesperrt).';
-  $('#keyHint').hidden = !!settings.apiKey;
 });
 $('#testKey').addEventListener('click', async () => {
-  const st = $('#settingsStatus'); st.classList.remove('err');
-  settings.apiKey = $('#apiKey').value.trim(); settings.model = $('#model').value;
+  const st = $('#settingsStatus'); st.classList.remove('err'); const s = readSettings();
+  if (s.engine === 'free') { st.textContent = 'Die kostenlose Erkennung braucht keinen Schlüssel.'; return; }
   st.textContent = 'Teste …';
-  try { await callClaude({ system: 'Antworte nur mit OK.', content: [{ type: 'text', text: 'Test' }], maxSearch: 0 }); st.textContent = 'Schlüssel funktioniert.'; }
-  catch (e) { st.textContent = e.message; st.classList.add('err'); }
+  try {
+    const old = settings; settings = s;
+    const c = document.createElement('canvas'); c.width = c.height = 64; c.getContext('2d').fillRect(0, 0, 64, 64);
+    try { s.engine === 'gemini' ? await callGemini(c.toDataURL('image/jpeg')) : await callClaude(c.toDataURL('image/jpeg')); } finally { settings = old; }
+    st.textContent = 'Schlüssel funktioniert.';
+  } catch (e) { st.textContent = e.message; st.classList.add('err'); }
 });
 
 /* ---------- Start ---------- */

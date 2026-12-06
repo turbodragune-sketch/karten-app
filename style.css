@@ -95,3 +95,14 @@ fieldset{border:0;padding:0;margin:0}legend{font-weight:600}
 .mode-switch .preis-switch{display:flex;border:0;border-radius:0;padding:0;background:none;font:inherit}
 .mode-switch .preis-switch button{border-radius:0;background:var(--card);color:var(--ink);padding:0 14px;min-height:42px;font-size:15px}
 .mode-switch .preis-switch button[aria-pressed=true]{background:var(--felt);color:#fff;font-weight:600}
+.phead{display:flex;gap:16px;align-items:flex-start}
+.official{width:clamp(90px,22vw,140px);border-radius:8px;box-shadow:0 6px 16px -8px #000a;flex:none}
+.cond select,.refine select{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--paper);color:var(--ink);font-size:16px}
+.cands{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}
+.cand{display:flex;flex-direction:column;gap:4px;text-align:left;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:6px;cursor:pointer;color:inherit;font-size:13px}
+.cand img,.cand .noimg{width:100%;aspect-ratio:63/88;object-fit:cover;border-radius:6px;background:var(--felt)}
+.cand b{font-size:14px;line-height:1.2}.cand span{color:var(--muted)}
+.cand:focus-visible{outline:3px solid var(--accent)}
+.sub{display:grid;gap:18px;border-left:3px solid var(--line);padding-left:14px}
+pre.small{white-space:pre-wrap;background:var(--paper);padding:8px;border-radius:8px}
+@media(max-width:600px){.phead{flex-direction:column}}

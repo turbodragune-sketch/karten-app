@@ -1,0 +1,264 @@
+// erkennung.js – kostenlose Kartenerkennung ohne KI.
+// 1) Texterkennung (OCR) direkt im Browser mit Tesseract.js (läuft auf dem Gerät, keine Kosten).
+// 2) Kartenart aus typischen Begriffen und Nummernformaten bestimmen.
+// 3) Treffer in freien Kartendatenbanken suchen: Scryfall (Magic), TCGdex (Pokémon),
+//    YGOPRODeck (Yu-Gi-Oh!), Lorcast (Disney Lorcana).
+// Später in der nativen App (Capacitor) kann ocr() durch ML Kit ersetzt werden, der Rest bleibt gleich.
+
+const TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js';
+
+export const GAME_LABELS = {
+  mtg: 'Magic: The Gathering', pokemon: 'Pokémon', yugioh: 'Yu-Gi-Oh!', lorcana: 'Disney Lorcana',
+  onepiece: 'One Piece Card Game', fab: 'Flesh and Blood', digimon: 'Digimon Card Game', swu: 'Star Wars: Unlimited',
+  dbs: 'Dragon Ball Super', sports: 'Sportkarte', other: 'Sammelkarte',
+};
+
+/* ---------------- OCR ---------------- */
+let workerP = null;
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Texterkennung konnte nicht geladen werden (keine Internetverbindung?)')); document.head.appendChild(s); });
+}
+async function getWorker(onProgress) {
+  if (!workerP) {
+    workerP = (async () => {
+      if (!window.Tesseract) await loadScript(TESS_URL);
+      return window.Tesseract.createWorker(['eng', 'deu'], 1, {
+        logger: (m) => { if (m.status === 'recognizing text') onProgress?.(m.progress); else onProgress?.(null, m.status); },
+      });
+    })();
+    workerP.catch(() => { workerP = null; });
+  }
+  return workerP;
+}
+
+// Graustufen + Kontrast, lange Kante ~1800px: verbessert die Texterkennung deutlich.
+function prepare(img) {
+  const s = Math.min(2, 1800 / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0, c.width, c.height);
+  const d = g.getImageData(0, 0, c.width, c.height); const p = d.data;
+  for (let i = 0; i < p.length; i += 4) {
+    let v = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
+    v = Math.max(0, Math.min(255, (v - 128) * 1.35 + 128));
+    p[i] = p[i + 1] = p[i + 2] = v;
+  }
+  g.putImageData(d, 0, 0);
+  return c;
+}
+
+export async function ocr(img, onProgress) {
+  const worker = await getWorker(onProgress);
+  const canvas = prepare(img);
+  const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
+  const lines = [];
+  for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
+    const t = (l.text || '').replace(/\s+/g, ' ').trim();
+    if (t) lines.push({ text: t, conf: l.confidence ?? 0, x: l.bbox.x0, y: l.bbox.y0, h: l.bbox.y1 - l.bbox.y0, w: l.bbox.x1 - l.bbox.x0 });
+  }
+  return { text: data.text || lines.map((l) => l.text).join('\n'), lines, width: canvas.width, height: canvas.height };
+}
+export async function terminate() { if (workerP) { (await workerP).terminate(); workerP = null; } }
+
+/* ---------------- Hinweise aus dem Text ---------------- */
+const RULES = {
+  pokemon: [/\b(KP|HP)\s?\d{2,3}\b/, /schw[aä]che|weakness/i, /resistenz|resistance/i, /r[uü]ckzug|retreat/i, /pok[eé]mon/i, /entwickelt sich|evolves from/i, /\bbasis\b|\bbasic\b/i, /phase\s?\d|stage\s?\d/i, /trainer|energie|energy/i],
+  mtg: [/wizards of the coast/i, /kreatur|creature/i, /spontanzauber|instant/i, /hexerei|sorcery/i, /verzauberung|enchantment/i, /artefakt|artifact/i, /planeswalker/i, /\billus\.?/i, /legend[aä]r|legendary/i, /\b(tap|tappe|enttappe)\b/i, /\b[A-Z0-9]{3}\s?[•·*]\s?(EN|DE|FR|IT|ES|PT|JA)\b/],
+  yugioh: [/\bATK\s?\/|\/\s?DEF\b|\bDEF\s?\//i, /\b[A-Z0-9]{2,5}-(EN|DE|FR|IT|SP|PT|JP)?\d{3}\b/, /\b(effekt|effect|ungeheuer|monster)\b/i, /\[.*(krieger|warrior|drache|dragon|zauberer|spellcaster|fiend|unterweltler).*\]/i, /zauberkarte|spell card|fallenkarte|trap card/i, /konami/i],
+  lorcana: [/lorcana/i, /\bdisney\b/i, /\b\d{1,3}\/\d{3}\s?[•·]\s?(EN|DE|FR|IT)\s?[•·]\s?\d/, /\b(storyborn|dreamborn|floodborn|traumgeboren|sagengeboren)\b/i],
+  onepiece: [/one piece/i, /\b(OP|ST|EB|PRB)\d{2}-\d{3}\b/, /\b(DON!!|don!!)/, /\bcounter\b/i],
+  fab: [/flesh and blood/i, /legend story studios/i],
+  digimon: [/digimon/i, /\b(BT|EX|ST)\d{1,2}-\d{3}\b/],
+  swu: [/star wars/i, /\bunlimited\b/i],
+  sports: [/\b(panini|topps|upper deck|prizm|donruss|bowman|fleer|select|optic|mosaic)\b/i, /\brookie\b|\bRC\b/, /\bbundesliga|premier league|nba|nfl|mlb|nhl|uefa|fifa\b/i],
+};
+export function detectGame(text) {
+  const scores = {};
+  for (const [g, rs] of Object.entries(RULES)) scores[g] = rs.reduce((s, r) => s + (r.test(text) ? 1 : 0), 0);
+  const best = Object.entries(scores).sort((a, b) => b[1] - a[1]);
+  return { game: best[0][1] > 0 ? best[0][0] : null, scores, ranked: best.filter(([, s]) => s > 0).map(([g]) => g) };
+}
+
+const clean = (s) => s.replace(/[|_~`^"“”„»«<>{}[\]\\=+*#@$%§]/g, ' ').replace(/\b(KP|HP)\s?\d+.*$/i, '').replace(/\s+\d+\s*$/, '').replace(/\s+/g, ' ').trim();
+export function extractHints(o) {
+  const t = o.text;
+  const h = {};
+  const num = t.match(/\b(\d{1,3})\s?\/\s?(\d{2,3})\b/); if (num) { h.number = num[1].replace(/^0+(?=\d)/, ''); h.total = num[2]; }
+  const ygo = t.match(/\b([A-Z0-9]{2,5})-([A-Z]{2})?(\d{3})\b/); if (ygo) h.ygoCode = ygo[0];
+  const op = t.match(/\b((?:OP|ST|EB|PRB)\d{2}-\d{3})\b/); if (op) h.opCode = op[1];
+  const mset = t.match(/\b([A-Z0-9]{3,5})\s?[•·*]\s?(EN|DE|FR|IT|ES|PT|JA)\b/); if (mset) { h.setCode = mset[1].toLowerCase(); h.lang = mset[2].toLowerCase(); }
+  // Namenskandidaten: Zeilen im oberen Drittel, größte Schrift zuerst
+  const top = o.lines.filter((l) => l.y < o.height * 0.4 && /[A-Za-zÄÖÜäöüß]{3,}/.test(l.text) && l.conf > 30);
+  const pool = (top.length ? top : o.lines).slice().sort((a, b) => b.h - a.h || a.y - b.y);
+  const names = [];
+  for (const l of pool) {
+    const c = clean(l.text);
+    if (c.length >= 3 && c.length <= 40 && !names.includes(c)) names.push(c);
+    // auch die längste Wortgruppe allein (OCR hängt oft Symbole an)
+    const m = c.match(/[A-Za-zÄÖÜäöüßéè'’,.\- ]{3,}/); if (m && m[0].trim().length >= 3 && !names.includes(m[0].trim())) names.push(m[0].trim());
+    if (names.length >= 6) break;
+  }
+  h.names = names;
+  return h;
+}
+
+/* ---------------- Ähnlichkeit ---------------- */
+const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, '').trim();
+function lev(a, b) {
+  const m = a.length, n = b.length; if (!m || !n) return Math.max(m, n);
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+  return prev[n];
+}
+export function sim(a, b) { a = norm(a); b = norm(b); if (!a || !b) return 0; if (a === b) return 1; if (b.includes(a) || a.includes(b)) return 0.85 * Math.min(a.length, b.length) / Math.max(a.length, b.length) + 0.15; return 1 - lev(a, b) / Math.max(a.length, b.length); }
+
+/* ---------------- Datenbanken ---------------- */
+async function getJson(url) {
+  const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 12000);
+  try { const r = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'application/json' } }); if (!r.ok) return null; return await r.json(); }
+  catch { return null; } finally { clearTimeout(t); }
+}
+const yearOf = (d) => (d ? Number(String(d).slice(0, 4)) || null : null);
+
+// --- Magic (Scryfall) ---
+function fromScryfall(c) {
+  const img = c.image_uris?.normal || c.card_faces?.[0]?.image_uris?.normal || null;
+  return {
+    game: 'mtg', gameLabel: GAME_LABELS.mtg, name: c.printed_name || c.name, nameEn: c.name, typ: c.printed_type_line || c.type_line,
+    motiv: c.flavor_text || null, setName: c.set_name, setCode: c.set, number: c.collector_number, year: yearOf(c.released_at),
+    rarity: c.rarity, language: c.lang, foil: false, kuenstler: c.artist, image: img, link: c.scryfall_uri, sourceDb: 'Scryfall',
+  };
+}
+async function lookupMtg(h) {
+  const out = [];
+  if (h.setCode && h.number) {
+    const c = await getJson(`https://api.scryfall.com/cards/${encodeURIComponent(h.setCode)}/${encodeURIComponent(h.number)}${h.lang && h.lang !== 'en' ? '/' + h.lang : ''}`);
+    if (c?.object === 'card') out.push({ card: fromScryfall(c), score: 1 });
+  }
+  for (const n of h.names.slice(0, 4)) {
+    if (out.length && out[0].score >= 0.9) break;
+    let c = await getJson('https://api.scryfall.com/cards/named?fuzzy=' + encodeURIComponent(n));
+    if (c?.object === 'card') { out.push({ card: fromScryfall(c), score: sim(n, c.name) }); continue; }
+    const s = await getJson('https://api.scryfall.com/cards/search?unique=prints&q=' + encodeURIComponent(`${n} lang:any`));
+    for (const x of (s?.data || []).slice(0, 6)) out.push({ card: fromScryfall(x), score: Math.max(sim(n, x.printed_name), sim(n, x.name)) });
+  }
+  // andere Drucke der besten Karte (für Auswahl des richtigen Sets)
+  const best = out.sort((a, b) => b.score - a.score)[0];
+  if (best) {
+    const s = await getJson('https://api.scryfall.com/cards/search?unique=prints&q=' + encodeURIComponent(`!"${best.card.nameEn}"` + (h.lang && h.lang !== 'en' ? ` lang:${h.lang}` : '')));
+    for (const x of (s?.data || []).slice(0, 24)) {
+      let sc = best.score - 0.05; if (h.number && x.collector_number === h.number) sc += 0.1; if (h.setCode && x.set === h.setCode) sc += 0.1;
+      out.push({ card: fromScryfall(x), score: sc });
+    }
+  }
+  return out;
+}
+
+// --- Pokémon (TCGdex) ---
+const setCache = new Map();
+async function tcgdexSet(lang, id) {
+  const k = lang + id; if (!setCache.has(k)) setCache.set(k, getJson(`https://api.tcgdex.net/v2/${lang}/sets/${encodeURIComponent(id)}`));
+  return setCache.get(k);
+}
+async function fromTcgdex(lang, brief) {
+  const c = await getJson(`https://api.tcgdex.net/v2/${lang}/cards/${encodeURIComponent(brief.id)}`);
+  if (!c) return null;
+  const set = c.set?.id ? await tcgdexSet(lang, c.set.id) : null;
+  return {
+    game: 'pokemon', gameLabel: GAME_LABELS.pokemon, name: c.name, typ: [c.category, c.stage].filter(Boolean).join(', '),
+    motiv: c.description || null, setName: c.set?.name, setCode: c.set?.id, number: c.localId + (set?.cardCount?.official ? '/' + set.cardCount.official : ''),
+    year: yearOf(set?.releaseDate), rarity: c.rarity, language: lang, foil: false, variante: null, kuenstler: c.illustrator,
+    image: c.image ? c.image + '/high.webp' : null, link: null, sourceDb: 'TCGdex', _localId: c.localId, _total: set?.cardCount?.official,
+  };
+}
+async function lookupPokemon(h) {
+  const out = [];
+  for (const lang of ['de', 'en']) {
+    for (const n of h.names.slice(0, 3)) {
+      const list = await getJson(`https://api.tcgdex.net/v2/${lang}/cards?name=${encodeURIComponent(n)}`);
+      if (!Array.isArray(list) || !list.length) continue;
+      let cands = list.map((b) => ({ b, s: sim(n, b.name) }));
+      if (h.number) { const hit = cands.filter((x) => String(x.b.localId).replace(/^0+(?=\d)/, '') === h.number); if (hit.length) cands = hit.map((x) => ({ ...x, s: x.s + 0.1 })); }
+      cands = cands.sort((a, b) => b.s - a.s).slice(0, 8);
+      const full = await Promise.all(cands.map((x) => fromTcgdex(lang, x.b).then((card) => card && { card, score: x.s + (h.total && String(card._total) === h.total ? 0.1 : 0) })));
+      out.push(...full.filter(Boolean));
+      if (out.some((x) => x.score >= 1)) return out;
+    }
+    if (out.length) return out;
+  }
+  return out;
+}
+
+// --- Yu-Gi-Oh! (YGOPRODeck) ---
+function fromYgo(c, set) {
+  return {
+    game: 'yugioh', gameLabel: GAME_LABELS.yugioh, name: c.name, typ: [c.type, c.race, c.attribute].filter(Boolean).join(', '), motiv: null,
+    setName: set?.set_name || c.card_sets?.[0]?.set_name, setCode: set?.set_code || c.card_sets?.[0]?.set_code, number: set?.set_code || null,
+    year: null, rarity: set?.set_rarity || c.card_sets?.[0]?.set_rarity, language: null, foil: false,
+    image: c.card_images?.[0]?.image_url || null, link: c.ygoprodeck_url, sourceDb: 'YGOPRODeck',
+  };
+}
+async function lookupYgo(h) {
+  const out = [];
+  if (h.ygoCode) {
+    const en = h.ygoCode.replace(/-([A-Z]{2})?(\d{3})$/, '-EN$2');
+    const s = (await getJson('https://db.ygoprodeck.com/api/v7/cardsetsinfo.php?setcode=' + encodeURIComponent(h.ygoCode))) || (await getJson('https://db.ygoprodeck.com/api/v7/cardsetsinfo.php?setcode=' + encodeURIComponent(en)));
+    if (s?.name) { const c = await getJson('https://db.ygoprodeck.com/api/v7/cardinfo.php?id=' + s.id); if (c?.data?.[0]) out.push({ card: { ...fromYgo(c.data[0], s), setCode: h.ygoCode, number: h.ygoCode }, score: 1 }); }
+  }
+  if (!out.length) for (const n of h.names.slice(0, 3)) {
+    for (const lang of ['', 'de']) {
+      const c = await getJson(`https://db.ygoprodeck.com/api/v7/cardinfo.php?fname=${encodeURIComponent(n)}${lang ? '&language=' + lang : ''}&num=8&offset=0`);
+      for (const x of c?.data || []) out.push({ card: fromYgo(x), score: sim(n, x.name) });
+    }
+  }
+  return out;
+}
+
+// --- Disney Lorcana (Lorcast) ---
+async function lookupLorcana(h) {
+  const out = [];
+  for (const n of h.names.slice(0, 3)) {
+    const r = await getJson('https://api.lorcast.com/v0/cards/search?q=' + encodeURIComponent(n));
+    for (const c of (r?.results || []).slice(0, 8)) out.push({
+      score: sim(n, c.name) + (h.number && String(c.collector_number) === h.number ? 0.1 : 0),
+      card: { game: 'lorcana', gameLabel: GAME_LABELS.lorcana, name: c.name + (c.version ? ' – ' + c.version : ''), typ: (c.type || []).join(', '), motiv: c.flavor_text || null,
+        setName: c.set?.name, setCode: c.set?.code, number: c.collector_number, year: yearOf(c.released_at), rarity: c.rarity, language: c.lang, foil: false,
+        kuenstler: (c.illustrators || []).join(', '), image: c.image_uris?.digital?.normal || null, link: null, sourceDb: 'Lorcast' },
+    });
+  }
+  return out;
+}
+
+const LOOKUPS = { mtg: lookupMtg, pokemon: lookupPokemon, yugioh: lookupYgo, lorcana: lookupLorcana };
+export const SUPPORTED = Object.keys(LOOKUPS);
+
+// Gesamt: Kandidaten sortiert, doppelte entfernt.
+export async function findCards(hints, games) {
+  const tried = [...new Set(games.filter((g) => LOOKUPS[g]))];
+  if (!tried.length) tried.push('mtg', 'pokemon', 'yugioh');
+  let all = [];
+  for (const g of tried) {
+    const r = await LOOKUPS[g](hints).catch(() => []);
+    all.push(...r);
+    if (r.some((x) => x.score >= 0.9)) break;
+  }
+  const seen = new Set();
+  all = all.sort((a, b) => b.score - a.score).filter((x) => { const k = [x.card.game, x.card.setCode, x.card.number, x.card.name, x.card.language].join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
+  return all.slice(0, 12);
+}
+
+export async function recognizeFree(img, { onProgress, onStep } = {}) {
+  onStep?.('Lese den Text auf der Karte …');
+  const o = await ocr(img, onProgress);
+  const det = detectGame(o.text);
+  const hints = extractHints(o);
+  onStep?.(det.game ? `Kartenart erkannt: ${GAME_LABELS[det.game] || det.game}. Suche in der Kartendatenbank …` : 'Suche in den Kartendatenbanken …');
+  const cands = hints.names.length || hints.ygoCode ? await findCards(hints, det.ranked) : [];
+  return { ocrText: o.text, detected: det.game, hints, candidates: cands };
+}
+
+export async function searchByName(name, game) {
+  const h = { names: [name] };
+  return findCards(h, game && LOOKUPS[game] ? [game] : SUPPORTED);
+}

@@ -24,13 +24,10 @@
 <main>
   <!-- SCAN -->
   <section id="view-scan" class="view">
-    <div id="keyHint" class="notice" hidden>
-      Für die Erkennung braucht die App einen Claude-API-Schlüssel. <button class="link" data-goto="einstellungen">Jetzt in den Einstellungen eintragen</button>
-    </div>
 
     <div class="scanner">
       <h1 id="scanTitle" class="scan-title">Karte scannen</h1>
-      <p id="scanSub" class="scan-sub">Foto aufnehmen oder Bild wählen. Die App erkennt die Kartenart selbst.</p>
+      <p id="scanSub" class="scan-sub">Foto aufnehmen oder Bild wählen. Die App erkennt die Kartenart selbst, kostenlos.</p>
 
       <div class="stage" id="stage">
         <img id="preview" alt="" hidden>
@@ -76,20 +73,36 @@
   <section id="view-einstellungen" class="view" hidden>
     <h2>Einstellungen</h2>
     <form id="settingsForm" class="settings">
-      <label>Claude-API-Schlüssel
-        <input id="apiKey" type="password" autocomplete="off" placeholder="sk-ant-…">
-        <small>Wird nur in diesem Browser gespeichert und direkt an api.anthropic.com geschickt. Einen Schlüssel gibt es unter console.anthropic.com. Jeder Scan kostet grob 2 bis 8 Cent (Bilderkennung plus Websuche).</small>
-      </label>
-      <label>Modell
-        <select id="model">
-          <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (empfohlen)</option>
-          <option value="claude-opus-5-5">Claude Opus 5.5 (genauer, teurer)</option>
-          <option value="claude-haiku-5-5">Claude Haiku 5.5 (schnell, günstig)</option>
+      <label>Erkennung
+        <select id="engine">
+          <option value="free">Kostenlos: Texterkennung auf dem Gerät (Standard)</option>
+          <option value="gemini">Google Gemini, Gratis-Kontingent (optional)</option>
+          <option value="claude">Claude (kostenpflichtig, optional)</option>
         </select>
+        <small>Die kostenlose Erkennung liest Name und Nummer der Karte direkt auf deinem Gerät und sucht sie in freien Datenbanken (Magic, Pokémon, Yu-Gi-Oh!, Lorcana). Kein Konto, keine Kosten.</small>
       </label>
-      <label>Max. Websuchen pro Scan
-        <input id="maxSearch" type="number" min="1" max="10" value="5">
-      </label>
+      <div data-engine="gemini" class="sub" hidden>
+        <label>Gemini-API-Schlüssel
+          <input id="geminiKey" type="password" autocomplete="off" placeholder="AIza…">
+          <small>Kostenlos unter aistudio.google.com („Get API key“). Gratis-Kontingent mit Tageslimit; Google darf Anfragen im Gratis-Tarif auswerten. Der Schlüssel bleibt in diesem Browser.</small>
+        </label>
+        <label>Gemini-Modell
+          <input id="geminiModel" type="text" value="gemini-3.8-flash">
+        </label>
+      </div>
+      <div data-engine="claude" class="sub" hidden>
+        <label>Claude-API-Schlüssel
+          <input id="apiKey" type="password" autocomplete="off" placeholder="sk-ant-…">
+          <small>Kostenpflichtig (console.anthropic.com), grob 1 bis 3 Cent pro Scan.</small>
+        </label>
+        <label>Modell
+          <select id="model">
+            <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
+            <option value="claude-haiku-5-5">Claude Haiku 5.5 (günstiger)</option>
+            <option value="claude-opus-5-5">Claude Opus 5.5 (genauer)</option>
+          </select>
+        </label>
+      </div>
       <fieldset>
         <legend>Angezeigter Preis beim Scan</legend>
         <div id="modeSwitch2" class="mode-switch"></div>
@@ -101,12 +114,12 @@
       <p id="settingsStatus" class="status" role="status"></p>
     </form>
     <details class="about">
-      <summary>Annahmen dieser ersten Version</summary>
+      <summary>Wie die App arbeitet</summary>
       <ul>
-        <li>Erkennung und Zustandsschätzung macht Claude anhand des Fotos. Der Zustand ist eine Schätzung, kein offizielles Grading.</li>
-        <li>Preise für Magic, Pokémon und Yu-Gi-Oh kommen aus Scryfall, TCGdex (Cardmarket/TCGplayer) und YGOPRODeck. Für alle anderen Kartenarten sucht Claude im Netz (Cardmarket, TCGplayer, eBay verkaufte Angebote).</li>
-        <li>Preise in Euro. Dollar-Preise werden mit einem festen Kurs umgerechnet.</li>
-        <li>Die Sammlung liegt nur in diesem Browser.</li>
+        <li>Standard ist komplett kostenlos: Texterkennung (Tesseract) läuft auf deinem Gerät, die Karte wird in freien Datenbanken gesucht (Scryfall, TCGdex, YGOPRODeck, Lorcast).</li>
+        <li>Optional erkennt eine KI (Gemini gratis oder Claude) auch exotische Karten und schätzt den Zustand aus dem Foto.</li>
+        <li>Preise: Magic (Scryfall), Pokémon (Cardmarket/TCGplayer via TCGdex), Yu-Gi-Oh! (YGOPRODeck) und weitere Spiele über tägliche Preisdateien. Sonst Direktlinks zu Cardmarket und eBay.</li>
+        <li>Preise in Euro, Dollar mit Tageskurs umgerechnet. Die Sammlung liegt nur auf diesem Gerät.</li>
       </ul>
     </details>
   </section>
