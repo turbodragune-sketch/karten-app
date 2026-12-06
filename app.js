@@ -430,12 +430,12 @@ async function liveTick() {
     const r = await recognizeFree(crop, { onProgress: (p, s) => { if (p == null && s === 'loading language traineddata') setStatus('Lade Texterkennung (nur beim ersten Mal, ca. 10 MB) …'); } });
     if (!live.stream) return;
     const best = r.candidates[0];
-    if (!best || best.score < 0.75) { liveUi.guide.classList.remove('ok'); liveUi.hint.textContent = r.hints.names[0] ? `Lese … „${r.hints.names[0]}“` : 'Karte in den Rahmen halten'; if (!live.card) setStatus('Suche Karte …'); return; }
+    if (!best || best.score < 0.75) { if (live.card && Date.now() - (live.okAt || 0) < 6000) return; liveUi.guide.classList.remove('ok'); liveUi.hint.textContent = r.hints.names[0] ? `Lese … „${r.hints.names[0]}“` : 'Karte in den Rahmen halten'; if (!live.card) setStatus('Suche Karte …'); return; }
     const key = [best.card.game, best.card.name, best.card.setCode, best.card.number].join('|');
     live.hits = key === live.lastKey ? live.hits + 1 : 1; live.lastKey = key;
     // Sofort übernehmen bei sehr sicherem Treffer, sonst nach zweimal gleichem Ergebnis
     if (best.score >= 1 || live.hits >= 2) {
-      liveUi.guide.classList.add('ok'); liveUi.hint.textContent = 'Erkannt';
+      liveUi.guide.classList.add('ok'); liveUi.hint.textContent = 'Erkannt'; live.okAt = Date.now();
       if (!live.card || live.card._key !== key) {
         live.card = { ...best.card, _key: key, confidence: Math.min(1, best.score), condition: null };
         current = { card: live.card, prices: null, image: crop.toDataURL('image/jpeg', 0.88), thumb: toJpeg(crop, 360, 0.75), candidates: r.candidates, ocrText: r.ocrText };
