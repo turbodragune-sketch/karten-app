@@ -47,9 +47,9 @@ async function getWorker(onProgress) {
 }
 
 // Graustufen + Kontrast, lange Kante ~1800px: verbessert die Texterkennung deutlich.
-function prepare(img, sharpen) {
+function prepare(img, sharpen, maxEdge = 1800) {
   const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
-  const s = Math.min(2, 1800 / Math.max(iw, ih));
+  const s = Math.min(2, maxEdge / Math.max(iw, ih));
   const c = document.createElement('canvas');
   c.width = Math.round(iw * s); c.height = Math.round(ih * s);
   const g = c.getContext('2d', { willReadFrequently: true });
@@ -93,6 +93,28 @@ export async function ocr(img, onProgress, sharpen) {
   const text = (data.text || lines.map((l) => l.text).join('\n')) + '\n' + bottomText;
   return { text, bottomText, lines, width: canvas.width, height: canvas.height };
 }
+// Schnell für den Live-Scan: nur Namenszeile oben und Fußzeile unten lesen (Name, Nummer, Setcode).
+// Der Regeltext in der Mitte kostet die meiste Zeit und wird für die Suche kaum gebraucht.
+const STRIPS = [[0, 0.17], [0.8, 1]];
+export async function ocrFast(img, onProgress, sharpen) {
+  const worker = await getWorker(onProgress);
+  const canvas = prepare(img, sharpen, 1300);
+  const lines = []; let text = '', bottomText = '';
+  for (const [a, b] of STRIPS) {
+    const y0 = Math.round(canvas.height * a), hh = Math.round(canvas.height * (b - a));
+    const k = 1.6; // kleine Schrift vergrößern
+    const c = document.createElement('canvas'); c.width = Math.round(canvas.width * k); c.height = Math.round(hh * k);
+    c.getContext('2d').drawImage(canvas, 0, y0, canvas.width, hh, 0, 0, c.width, c.height);
+    const { data } = await worker.recognize(c, {}, { text: true, blocks: true });
+    for (const bl of data.blocks || []) for (const p of bl.paragraphs || []) for (const l of p.lines || []) {
+      const tx = (l.text || '').replace(/\s+/g, ' ').trim();
+      if (tx) lines.push({ text: tx, conf: l.confidence ?? 0, x: l.bbox.x0 / k, y: y0 + l.bbox.y0 / k, h: (l.bbox.y1 - l.bbox.y0) / k, w: (l.bbox.x1 - l.bbox.x0) / k });
+    }
+    text += (data.text || '') + '\n'; if (a > 0.5) bottomText = data.text || '';
+  }
+  return { text, bottomText, lines, width: canvas.width, height: canvas.height };
+}
+export function warmup() { return getWorker().catch(() => null); }
 export async function terminate() { if (workerP) { (await workerP).terminate(); workerP = null; } }
 
 /* ---------------- Hinweise aus dem Text ---------------- */
@@ -169,6 +191,14 @@ function overlap(ocrNorm, ...parts) {
 }
 
 /* ---------------- Datenbanken ---------------- */
+// Schneller Cardmarket-Preis direkt aus den Kartendaten (ohne weitere Abfrage)
+function cmQuick(low, avg, trend, avg30) {
+  const n = (v) => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : null; };
+  low = n(low); avg = n(avg); trend = n(trend); avg30 = n(avg30);
+  const mid = avg ?? trend ?? avg30; if (mid == null && low == null) return null;
+  const vals = [avg, trend, avg30].filter((v) => v != null);
+  return { currency: 'EUR', low: low ?? mid, avg: mid, high: vals.length ? Math.max(...vals) : mid, source: 'Cardmarket' };
+}
 async function getJson(url, ms = 12000) {
   const ctrl = new AbortController(); const tm = setTimeout(() => ctrl.abort(), ms);
   try { const r = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'application/json' } }); if (!r.ok) return null; return await r.json(); }
@@ -183,6 +213,7 @@ function fromScryfall(c) {
     game: 'mtg', gameLabel: GAME_LABELS.mtg, name: c.printed_name || c.name, nameEn: c.name, typ: c.printed_type_line || c.type_line,
     motiv: c.flavor_text || null, setName: c.set_name, setCode: c.set, number: c.collector_number, year: yearOf(c.released_at),
     rarity: c.rarity, language: c.lang, foil: false, kuenstler: c.artist, image: img, link: c.scryfall_uri, sourceDb: 'Scryfall',
+    cm: cmQuick(null, c.prices?.eur, null), // Scryfall-Preis in EUR = Cardmarket-Trend
   };
 }
 async function lookupMtg(h) {
@@ -211,7 +242,7 @@ async function lookupMtg(h) {
   }
   // andere Drucke der besten Karte (für Auswahl des richtigen Sets)
   const best = out.sort((a, b) => b.score - a.score)[0];
-  if (best) {
+  if (best && !(h.fast && !h.number && !h.setCode && best.score >= 0.9)) {
     const lang = h.lang || (best.card.language && best.card.language !== 'en' ? best.card.language : '');
     const s = await getJson('https://api.scryfall.com/cards/search?unique=prints&q=' + encodeURIComponent(`!"${best.card.nameEn}"` + (lang && lang !== 'en' ? ` lang:${lang}` : '')));
     for (const x of (s?.data || []).slice(0, 40)) {
@@ -237,7 +268,8 @@ async function fromTcgdex(lang, brief) {
     game: 'pokemon', gameLabel: GAME_LABELS.pokemon, name: c.name, typ: [c.category, c.stage].filter(Boolean).join(', '),
     motiv: c.description || null, setName: c.set?.name, setCode: c.set?.id, number: c.localId + (set?.cardCount?.official ? '/' + set.cardCount.official : ''),
     year: yearOf(set?.releaseDate), rarity: c.rarity, language: lang, foil: false, variante: null, kuenstler: c.illustrator,
-    image: c.image ? c.image + '/high.webp' : null, link: null, sourceDb: 'TCGdex', _localId: c.localId, _total: set?.cardCount?.official,
+    image: c.image ? c.image + '/high.webp' : null, link: null, sourceDb: 'TCGdex',
+    cm: cmQuick(c.pricing?.cardmarket?.low, c.pricing?.cardmarket?.avg, c.pricing?.cardmarket?.trend, c.pricing?.cardmarket?.avg30), _localId: c.localId, _total: set?.cardCount?.official,
     _words: [c.description, c.illustrator, ...(c.attacks || []).map((a) => a.name + ' ' + (a.effect || '')), ...(c.abilities || []).map((a) => a.name)].filter(Boolean).join(' '),
   };
 }
@@ -283,6 +315,7 @@ function fromYgo(c, set) {
     setName: set?.set_name || c.card_sets?.[0]?.set_name, setCode: set?.set_code || c.card_sets?.[0]?.set_code, number: set?.set_code || null,
     year: null, rarity: set?.set_rarity || c.card_sets?.[0]?.set_rarity, language: null, foil: false,
     image: c.card_images?.[0]?.image_url || null, link: c.ygoprodeck_url, sourceDb: 'YGOPRODeck',
+    cm: cmQuick(null, null, c.card_prices?.[0]?.cardmarket_price),
   };
 }
 async function lookupYgo(h) {
@@ -332,8 +365,12 @@ async function lookupPriceData(h, game) {
     game, gameLabel: GAME_LABELS[game] || d.label || game, name: baseName(r[0]), variante: (r[0].match(/\(([^)]+)\)/g) || []).map((x) => x.slice(1, -1)).filter((x) => !/^[\d\s-]+$/.test(x) && !codeKey(r[3]).endsWith(codeKey(x))).join(', ') || null,
     setName: r[1], setCode: r[2], number: r[3], year: null, rarity: null, language: null, foil: /foil|holo|gold|parallel/i.test(r[0]),
     image: r[4] ? `https://tcgplayer-cdn.tcgplayer.com/product/${r[4]}_in_1000x1000.jpg` : null,
-    link: r[4] ? `https://www.tcgplayer.com/product/${r[4]}` : null, sourceDb: d.tp?.length ? 'TCGplayer (TCGCSV)' : 'Cardmarket',
+    link: r[4] ? `https://www.tcgplayer.com/product/${r[4]}` : null, sourceDb: d.tp?.length ? 'TCGplayer (TCGCSV)' : 'Cardmarket', cm: cmOf(r),
   });
+  // Cardmarket-Zeilen nach Code im Namen, z.B. "Roronoa Zoro (OP01-001)"
+  const cmBy = new Map();
+  for (const r of d.cm || []) { const m = /\(([^)]+)\)\s*$/.exec(r[0]); const k = codeKey(m ? m[1] : '') + '|' + norm(baseName(r[0])); if (!cmBy.has(k)) cmBy.set(k, r); }
+  const cmOf = (r) => { const x = cmBy.get(codeKey(r[3]) + '|' + norm(baseName(r[0]))); return x ? cmQuick(x[2], x[3], x[4], x[5]) : null; };
   const out = [];
   const names = [...new Set([...(h.names || []), ...(h.namesAll || [])])].slice(0, 12);
   const nameScore = (r) => names.length ? Math.max(...names.map((n) => sim(n, baseName(r[0])))) : 0;
@@ -374,12 +411,12 @@ export async function findCards(hints, games, only) {
 }
 
 // game: fest eingestellte Kartenart oder 'auto'/leer (dann bestimmt die App sie selbst)
-export async function recognizeFree(img, { onProgress, onStep, game, sharpen } = {}) {
+export async function recognizeFree(img, { onProgress, onStep, game, sharpen, fast } = {}) {
   onStep?.(t('step.read'));
-  const o = await ocr(img, onProgress, sharpen);
+  const o = fast ? await ocrFast(img, onProgress, sharpen) : await ocr(img, onProgress, sharpen);
   const fixed = game && game !== 'auto' && LOOKUPS[game] ? game : null;
   const det = fixed ? { game: fixed, ranked: [fixed] } : detectGame(o.text);
-  const hints = extractHints(o);
+  const hints = extractHints(o); hints.fast = !!fast;
   onStep?.(det.game ? t('step.game', { g: GAME_LABELS[det.game] || det.game }) : t('step.search'));
   const has = hints.names.length || hints.ygoCode || hints.codes.length;
   const cands = has ? await findCards(hints, det.ranked, !!fixed) : [];

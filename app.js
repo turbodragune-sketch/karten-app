@@ -1,7 +1,7 @@
 // Karten-Scanner – reines ES-Modul, kein Build-Schritt.
 // Erkennung: kostenlos per Texterkennung + freie Datenbanken (Standard),
 // optional Google Gemini (Gratis-Kontingent) oder Claude (kostenpflichtig).
-import { recognizeFree, findCards, searchByName, GAME_LABELS, SUPPORTED, DATA_GAMES } from './erkennung.js';
+import { recognizeFree, findCards, searchByName, warmup, GAME_LABELS, SUPPORTED } from './erkennung.js';
 import { t, setLang, getLang, detectLang, applyI18n, locale, LANGUAGES } from './i18n.js';
 import { Kamera, sample, sharpness, motion } from './kamera.js';
 
@@ -200,6 +200,7 @@ async function recognize(hint) {
 
 async function selectCard(card) {
   current.card = card; current.prices = null; current.loadingPrices = true;
+  current.quick = card.cm || null; // sofort: Cardmarket-Preis aus den Kartendaten
   renderHeading(); renderPriceTag(); renderProfile();
   setStatus(t('rec.found'));
   await loadPrices();
@@ -226,12 +227,23 @@ function renderHeading() {
   ui.title.textContent = c.name || t('rec.unknown');
   ui.sub.textContent = [cardKind(c), c.setName ? c.setName + (c.year ? ` (${c.year})` : '') : c.year].filter(Boolean).join(' · ');
 }
+// Preis fürs Preisschild: zuerst Cardmarket (schnell und vertraut), sonst alle Quellen zusammen
+function tagPrice() {
+  const q = current.quick, p = current.prices;
+  if (q) {
+    const m = P().getMode();
+    // Höchstpreis: Cardmarket kennt keinen echten Höchstpreis, dann den Wert aller Quellen nehmen, sobald geladen
+    const value = m === 'high' && p?.high != null ? Math.max(p.high, q.avg ?? 0) : q[m] ?? q.avg;
+    return { value, currency: 'EUR', mode: m, src: 'Cardmarket' };
+  }
+  return P().pick(p);
+}
 function renderPriceTag() {
   const name = $('#liveName');
   if (!current?.card || current.card.erkannt === false) { ui.tag.hidden = true; name.hidden = true; return; }
-  const r = P().pick(current.prices);
+  const r = tagPrice();
   $('#priceValue').textContent = r.value == null ? (current.loadingPrices ? '…' : t('price.none')) : fmt(r.value, r.currency);
-  $('#priceLabel').textContent = modeLabel(r.mode);
+  $('#priceLabel').textContent = modeLabel(r.mode) + (r.src ? ' · ' + r.src : '');
   ui.tag.hidden = false;
   name.textContent = current.card.name || ''; name.hidden = !live.cam;
 }
@@ -291,6 +303,7 @@ function renderProfile() {
     <p class="set">${esc([c.setName, c.year].filter(Boolean).join(' · '))}${conf != null ? ' · ' + esc(t('p.hit', { n: Math.round(conf * 100) })) : ''}${c.sourceDb ? ' · ' + esc(t('p.data', { s: c.sourceDb })) : ''}</p>
     ${c.motiv ? `<p>${esc(c.motiv)}</p>` : ''}</div></div>
     <h3>${esc(t('p.prices'))}</h3>
+    ${current.quick ? `<p class="small cmq"><b>Cardmarket</b> · ${esc(t('mode.low'))} ${fmt(current.quick.low)} · ${esc(t('mode.avg'))} ${fmt(current.quick.avg)}</p>` : ''}
     ${p ? `<div class="prices">
       <div class="${mode === 'low' ? 'on' : ''}"><span>${esc(t('mode.low'))}</span><b>${fmt(p.low, p.currency)}</b></div>
       <div class="${mode === 'avg' ? 'on' : ''}"><span>${esc(t('mode.avg'))}</span><b>${fmt(p.avg, p.currency)}</b></div>
@@ -494,6 +507,7 @@ async function startLive() {
   liveUi.video.hidden = false; liveUi.guide.hidden = false; $('#liveTop').hidden = false; $('#liveBottom').hidden = false;
   liveUi.guide.appendChild(ui.tag); // Preisschild klebt an der Karte
   ui.img.hidden = true; ui.ph.hidden = true; ui.tag.hidden = true; ui.profile.hidden = true;
+  warmup();
   try { await cam.start(); } catch (e) { stopLive(); setStatus(t('live.denied'), true); return; }
   live.cam = cam;
   Object.assign(live, { lastKey: null, hits: 0, card: null, prev: null, best: null, stableSince: performance.now(), lastOcr: 0, fails: 0, sheet: false, needsMotion: false });
@@ -546,7 +560,7 @@ function liveTick() {
 async function runOcr(canvas, isPhoto) {
   live.busy = true; live.lastOcr = performance.now();
   try {
-    const r = await recognizeFree(canvas, { game: settings.game, sharpen: !isPhoto, onProgress: (p, s) => { if (p == null && s === 'loading language traineddata') hint(t('live.loadOcr')); } });
+    const r = await recognizeFree(canvas, { game: settings.game, sharpen: !isPhoto, fast: !isPhoto, onProgress: (p, s) => { if (p == null && s === 'loading language traineddata') hint(t('live.loadOcr')); } });
     if (!live.cam) return;
     const best = r.candidates[0];
     if (!best || best.score < (isPhoto ? 0.6 : 0.75)) {
@@ -559,7 +573,7 @@ async function runOcr(canvas, isPhoto) {
     const key = [best.card.game, best.card.name, best.card.setCode, best.card.number].join('|');
     live.hits = key === live.lastKey ? live.hits + 1 : 1; live.lastKey = key;
     // sofort bei sehr sicherem Treffer oder Foto, sonst nach zweimal gleichem Ergebnis
-    if (best.score >= 1 || isPhoto || live.hits >= 2) {
+    if (best.score >= 0.9 || isPhoto || live.hits >= 2) {
       live.fails = 0; live.okAt = Date.now(); live.needsMotion = true;
       liveUi.guide.classList.add('ok'); hint('');
       if (!live.card || live.card._key !== key) {
@@ -640,6 +654,8 @@ function initModes() {
 applyI18n(); fillSettings(); updateBadge(); initModes(); updateGameNow();
 show(['scan', 'sammlung', 'einstellungen'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'scan');
 if (!settings.onboarded) openOnboarding();
+// Texterkennung schon im Hintergrund laden, damit der erste Scan nicht wartet
+if (settings.engine === 'free') setTimeout(() => warmup(), 1500);
 // Testhilfe: ?debug blendet eine Karte im Live-Scan ein, ohne Texterkennung
 if (/[?&]debug\b/.test(location.search)) window.kartenDebug = { async show(card) { live.card = card; current = { card, prices: null, image: '', thumb: '', candidates: [] }; await selectCard(card); } };
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
