@@ -33,6 +33,20 @@ let workerP = null;
 function loadScript(src) {
   return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error(t('err.ocrLoad'))); document.head.appendChild(s); });
 }
+// Zweiter, schlanker Leser nur für Ziffern/Codes der Fußzeile: läuft parallel zum ersten
+let worker2P = null;
+async function getWorker2() {
+  if (!worker2P) {
+    worker2P = (async () => {
+      if (!window.Tesseract) await loadScript(TESS_URL);
+      const w = await window.Tesseract.createWorker('eng', 1);
+      await w.setParameters({ tessedit_pageseg_mode: '11' }); // verstreuter Text
+      return w;
+    })();
+    worker2P.catch(() => { worker2P = null; });
+  }
+  return worker2P;
+}
 async function getWorker(onProgress) {
   if (!workerP) {
     workerP = (async () => {
@@ -75,6 +89,7 @@ function prepare(img, sharpen, maxEdge = 1800) {
 
 export async function ocr(img, onProgress, sharpen) {
   const worker = await getWorker(onProgress);
+  await worker.setParameters({ tessedit_pageseg_mode: '3' });
   const canvas = prepare(img, sharpen);
   const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
   // Zweiter Durchgang: unterer Rand vergrößert (Kartennummer, Setkürzel, Illustrator sind dort winzig gedruckt)
@@ -95,26 +110,28 @@ export async function ocr(img, onProgress, sharpen) {
 }
 // Schnell für den Live-Scan: nur Namenszeile oben und Fußzeile unten lesen (Name, Nummer, Setcode).
 // Der Regeltext in der Mitte kostet die meiste Zeit und wird für die Suche kaum gebraucht.
-const STRIPS = [[0, 0.17], [0.8, 1]];
+// Beide Streifen laufen gleichzeitig in zwei Lesern.
 export async function ocrFast(img, onProgress, sharpen) {
-  const worker = await getWorker(onProgress);
+  const [w1, w2] = await Promise.all([getWorker(onProgress), getWorker2()]);
+  await w1.setParameters({ tessedit_pageseg_mode: '6' });
   const canvas = prepare(img, sharpen, 1300);
-  const lines = []; let text = '', bottomText = '';
-  for (const [a, b] of STRIPS) {
+  const read = async (w, a, b, k) => {
     const y0 = Math.round(canvas.height * a), hh = Math.round(canvas.height * (b - a));
-    const k = 1.6; // kleine Schrift vergrößern
     const c = document.createElement('canvas'); c.width = Math.round(canvas.width * k); c.height = Math.round(hh * k);
     c.getContext('2d').drawImage(canvas, 0, y0, canvas.width, hh, 0, 0, c.width, c.height);
-    const { data } = await worker.recognize(c, {}, { text: true, blocks: true });
+    const { data } = await w.recognize(c, {}, { text: true, blocks: true });
+    const lines = [];
     for (const bl of data.blocks || []) for (const p of bl.paragraphs || []) for (const l of p.lines || []) {
       const tx = (l.text || '').replace(/\s+/g, ' ').trim();
       if (tx) lines.push({ text: tx, conf: l.confidence ?? 0, x: l.bbox.x0 / k, y: y0 + l.bbox.y0 / k, h: (l.bbox.y1 - l.bbox.y0) / k, w: (l.bbox.x1 - l.bbox.x0) / k });
     }
-    text += (data.text || '') + '\n'; if (a > 0.5) bottomText = data.text || '';
-  }
-  return { text, bottomText, lines, width: canvas.width, height: canvas.height };
+    return { text: data.text || '', lines };
+  };
+  // Name oben: große Schrift, keine Vergrößerung nötig. Fußzeile: winzige Nummern, vergrößern.
+  const [top, bot] = await Promise.all([read(w1, 0, 0.17, 1), read(w2, 0.8, 1, 1.8)]);
+  return { text: top.text + '\n' + bot.text, bottomText: bot.text, lines: [...top.lines, ...bot.lines], width: canvas.width, height: canvas.height };
 }
-export function warmup() { return getWorker().catch(() => null); }
+export function warmup() { return Promise.all([getWorker(), getWorker2()]).catch(() => null); }
 export async function terminate() { if (workerP) { (await workerP).terminate(); workerP = null; } }
 
 /* ---------------- Hinweise aus dem Text ---------------- */
@@ -288,8 +305,71 @@ async function pokemonByNumber(h) {
   }
   return out;
 }
+// Schneller Weg: Liste aller Pokémon-Karten (Name, Nummer, ID) einmal laden und im Gerät zwischenspeichern.
+// Abgleich von Name + Nummer passiert dann lokal; nur die gefundene Karte wird noch abgefragt.
+const IDX_TTL = 3 * 864e5;
+async function cachedJson(url, ms = 30000) {
+  try {
+    const c = await caches.open('kartenapp-index');
+    const hit = await c.match(url);
+    if (hit && Date.now() - Number(hit.headers.get('x-saved') || 0) < IDX_TTL) return await hit.json();
+    const d = await getJson(url, ms);
+    if (d) await c.put(url, new Response(JSON.stringify(d), { headers: { 'content-type': 'application/json', 'x-saved': String(Date.now()) } }));
+    else if (hit) return await hit.json();
+    return d;
+  } catch { return getJson(url, ms); }
+}
+const pokeIdx = {};
+function pokeIndex(lang) {
+  if (!pokeIdx[lang]) {
+    pokeIdx[lang] = (async () => {
+      const [list, sets] = await Promise.all([cachedJson(`https://api.tcgdex.net/v2/${lang}/cards`), cachedJson(`https://api.tcgdex.net/v2/${lang}/sets`)]);
+      if (!Array.isArray(list) || !list.length) throw new Error('kein Index');
+      const total = new Map((sets || []).map((x) => [x.id, String(x.cardCount?.official ?? '')]));
+      const byName = new Map();
+      for (const c of list) { const k = norm(c.name); if (!byName.has(k)) byName.set(k, []); byName.get(k).push(c); }
+      return { list, byName, names: [...byName.keys()], total };
+    })();
+    pokeIdx[lang].catch(() => { delete pokeIdx[lang]; });
+  }
+  return pokeIdx[lang];
+}
+export function preloadIndex(game) { if (!game || game === 'auto' || game === 'pokemon') { pokeIndex('de').catch(() => {}); pokeIndex('en').catch(() => {}); } }
+const setOf = (id) => id.slice(0, id.lastIndexOf('-'));
+async function lookupPokemonFast(h) {
+  const idx = await Promise.allSettled(['de', 'en'].map((l) => pokeIndex(l).then((x) => ({ lang: l, ...x }))));
+  const ok = idx.filter((x) => x.status === 'fulfilled').map((x) => x.value);
+  if (!ok.length) return null; // Index nicht verfügbar: alter Weg
+  const cands = [];
+  const names = (h.names || []).filter((n) => n.length >= 3).slice(0, 6);
+  for (const ix of ok) {
+    for (const n of names) {
+      const nn = norm(n);
+      let hits = ix.byName.has(nn) ? [{ k: nn, s: 1 }] : [];
+      if (!hits.length) hits = ix.names.map((k) => ({ k, s: sim(nn, k) })).filter((x) => x.s >= 0.72).sort((a, b) => b.s - a.s).slice(0, 3);
+      for (const { k, s } of hits) for (const c of ix.byName.get(k)) {
+        let sc = s * 0.9;
+        const lid = String(c.localId).replace(/^0+(?=\d)/, '');
+        if (h.number && lid === h.number) sc += 0.15;
+        if (h.total && ix.total.get(setOf(c.id)) === h.total) sc += 0.08;
+        cands.push({ lang: ix.lang, c, sc });
+      }
+    }
+    // kein Name lesbar, aber Nummer/Gesamtzahl: über die Nummer
+    if (!cands.length && h.number && h.total) {
+      for (const c of ix.list) if (String(c.localId).replace(/^0+(?=\d)/, '') === h.number && ix.total.get(setOf(c.id)) === h.total) cands.push({ lang: ix.lang, c, sc: 0.7 });
+    }
+  }
+  if (!cands.length) return [];
+  cands.sort((a, b) => b.sc - a.sc);
+  const seen = new Set(); const top = cands.filter((x) => (seen.has(x.c.id) ? false : seen.add(x.c.id))).slice(0, h.number ? 4 : 8);
+  const full = await Promise.all(top.map((x) => fromTcgdex(x.lang, x.c).then((card) => card && { card, score: x.sc + 0.1 * overlap(h.text, card._words) })));
+  return full.filter(Boolean);
+}
 async function lookupPokemon(h) {
-  const out = await pokemonByNumber(h);
+  const fast = await lookupPokemonFast(h).catch(() => null);
+  if (fast && fast.some((x) => x.score >= 0.75)) return fast;
+  const out = [...(fast || []), ...(await pokemonByNumber(h))];
   if (out.some((x) => x.score >= 0.9)) return out;
   for (const lang of ['de', 'en']) {
     for (const n of h.names.slice(0, 7)) {
@@ -398,13 +478,9 @@ export async function findCards(hints, games, only) {
   const tried = [...new Set(games.filter((g) => LOOKUPS[g]))];
   if (!tried.length && !only) tried.push('mtg', 'pokemon', 'yugioh');
   hints = { names: [], codes: [], ...hints };
-  // nur die erkannte Kartenart (+ ggf. zweite) durchsuchen, damit Störtext keine falschen Spiele trifft
-  let all = [];
-  for (const g of tried) {
-    const r = await LOOKUPS[g](hints).catch(() => []);
-    all.push(...r);
-    if (r.some((x) => x.score >= 0.9)) break;
-  }
+  // erkannte Kartenarten gleichzeitig durchsuchen (höchstens drei, damit Störtext keine falschen Spiele trifft)
+  const res = await Promise.all(tried.slice(0, 3).map((g) => LOOKUPS[g](hints).catch(() => [])));
+  let all = res.flat();
   const seen = new Set();
   all = all.sort((a, b) => b.score - a.score).filter((x) => { const k = [x.card.game, x.card.setCode, x.card.number, x.card.name, x.card.language].join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
   return all.filter((x) => x.score >= 0.5).slice(0, 12);

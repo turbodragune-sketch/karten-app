@@ -29,7 +29,9 @@ const de = {
   'live.noCam': 'Diese Ansicht erlaubt keinen Kamerazugriff. Bitte „Foto“ nutzen.',
   'live.denied': 'Kamera nicht freigegeben. Bitte den Kamerazugriff im Browser erlauben.',
   'live.loadOcr': 'Lade Texterkennung (nur beim ersten Mal, ca. 10 MB) …',
-  'sheet.close': 'Schließen',
+  'sheet.close': 'Schließen', 'sheet.back': 'Zurück zum Scanner', 'sheet.again': 'Weiter scannen',
+  'live.changeGame': 'Kartenart ändern', 'live.zoom': 'Zoom 1× / 2×', 'live.switch': 'Andere Kamera', 'live.pickGame': 'Welche Karten scannst du gerade?',
+  'live.blurTip': 'Unscharf? Karte etwas weiter weg halten oder 2× tippen.', 'live.camNext': 'Kamera gewechselt',
 
   'rec.running': 'Erkenne Karte …', 'rec.subFree': 'Texterkennung auf deinem Gerät, dann Abgleich mit freien Kartendatenbanken.', 'rec.subAi': 'Die KI prüft das Bild.',
   'rec.status': 'Erkennung läuft …', 'rec.reading': 'Lese den Text auf der Karte … {p} %', 'rec.prepare': 'Bereite Texterkennung vor …',
@@ -106,7 +108,9 @@ const en = {
   'live.noCam': 'This view does not allow camera access. Please use “Photo”.',
   'live.denied': 'Camera not allowed. Please allow camera access in the browser.',
   'live.loadOcr': 'Loading text recognition (first time only, about 10 MB) …',
-  'sheet.close': 'Close',
+  'sheet.close': 'Close', 'sheet.back': 'Back to scanner', 'sheet.again': 'Keep scanning',
+  'live.changeGame': 'Change card game', 'live.zoom': 'Zoom 1× / 2×', 'live.switch': 'Other camera', 'live.pickGame': 'Which cards are you scanning now?',
+  'live.blurTip': 'Blurry? Hold the card a bit further away or tap 2×.', 'live.camNext': 'Camera switched',
 
   'rec.running': 'Recognizing card …', 'rec.subFree': 'Text recognition on your device, then matching against free card databases.', 'rec.subAi': 'The AI is checking the image.',
   'rec.status': 'Recognition running …', 'rec.reading': 'Reading the text on the card … {p} %', 'rec.prepare': 'Preparing text recognition …',
