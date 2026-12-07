@@ -1,0 +1,43 @@
+# Baut täglich die Bild-Fingerabdrücke aller Karten (tools/bild-index.mjs) für den schnellen Scan
+# und legt sie in den Branch "bilddaten" (ein Commit ohne Verlauf). Läuft inkrementell: pro Lauf
+# höchstens MAX_NEW neue Kartenbilder, bis alles erfasst ist.
+name: Bild-Index aktualisieren
+on:
+  schedule:
+    - cron: "15 23 * * *"   # nach den Preisdateien (21:30 UTC)
+  workflow_dispatch:
+    inputs:
+      spiele:
+        description: "Nur diese Spiele (leer = alle)"
+        required: false
+        default: ""
+permissions:
+  contents: write
+concurrency:
+  group: bild-index
+  cancel-in-progress: false
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: sharp installieren
+        run: npm i --no-save sharp
+      - name: Fingerabdrücke berechnen
+        run: BILD_OUT="$RUNNER_TEMP/bilddaten" MAX_NEW=15000 node tools/bild-index.mjs ${{ github.event.inputs.spiele }}
+      - name: In Branch bilddaten veröffentlichen
+        run: |
+          cd "$RUNNER_TEMP/bilddaten"
+          git init -q -b bilddaten
+          git config user.name "bild-bot"
+          git config user.email "bild-bot@users.noreply.github.com"
+          git add -A
+          git commit -qm "Bild-Index $(date -u +%F)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" bilddaten
+      - name: Selbsttest (Treffsicherheit mit verfremdeten Bildern)
+        continue-on-error: true
+        run: BILD_OUT="$RUNNER_TEMP/bilddaten" BILD_PREV="file" node tools/bild-index.mjs --selftest pokemon mtg yugioh onepiece
