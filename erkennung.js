@@ -5,18 +5,33 @@
 //    YGOPRODeck (Yu-Gi-Oh!), Lorcast (Disney Lorcana).
 // Später in der nativen App (Capacitor) kann ocr() durch ML Kit ersetzt werden, der Rest bleibt gleich.
 
+import { t } from './i18n.js';
+
 const TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js';
+// Tägliche Preisdateien (tools/preise-sync.mjs) dienen auch als Kartenliste für Spiele ohne freie Karten-API
+const DATA_BASE = 'https://raw.githubusercontent.com/turbodragune-sketch/karten-app/preisdaten/';
 
 export const GAME_LABELS = {
   mtg: 'Magic: The Gathering', pokemon: 'Pokémon', yugioh: 'Yu-Gi-Oh!', lorcana: 'Disney Lorcana',
   onepiece: 'One Piece Card Game', fab: 'Flesh and Blood', digimon: 'Digimon Card Game', swu: 'Star Wars: Unlimited',
   dbs: 'Dragon Ball Super', sports: 'Sportkarte', other: 'Sammelkarte',
+  weiss: 'Weiß Schwarz', riftbound: 'Riftbound', dbsfw: 'Dragon Ball Super Fusion World', vanguard: 'Cardfight!! Vanguard',
+  fow: 'Force of Will', gundam: 'Gundam Card Game', unionarena: 'Union Arena', sorcery: 'Sorcery: Contested Realm',
+  grandarchive: 'Grand Archive', shadowverse: 'Shadowverse Evolve', metazoo: 'MetaZoo', pokemonjp: 'Pokémon (Japan)',
+  fftcg: 'Final Fantasy TCG', cyberpunk: 'Cyberpunk TCG', battlespirits: 'Battle Spirits Saga', swdestiny: 'Star Wars Destiny',
+  wow: 'World of Warcraft TCG', mlp: 'My Little Pony CCG', dragoborne: 'Dragoborne', spoils: 'The Spoils',
+  hololive: 'hololive OFFICIAL CARD GAME', naruto: 'Naruto Card Game', godzilla: 'Godzilla Card Game', cookierun: 'CookieRun Braverse',
+  palworld: 'Palworld Card Game', elestrals: 'Elestrals', alphaclash: 'Alpha Clash', wixoss: 'WIXOSS',
 };
+// Spiele, die nur über die täglichen Preisdateien gesucht werden (Name, Set, Nummer, Bild von TCGplayer)
+export const DATA_GAMES = ['onepiece', 'lorcana', 'fab', 'digimon', 'swu', 'dbs', 'dbsfw', 'weiss', 'riftbound', 'vanguard', 'fow', 'gundam', 'unionarena', 'sorcery',
+  'grandarchive', 'shadowverse', 'metazoo', 'pokemonjp', 'fftcg', 'cyberpunk', 'battlespirits', 'swdestiny', 'wow', 'mlp', 'dragoborne', 'spoils', 'hololive', 'naruto',
+  'godzilla', 'cookierun', 'palworld', 'elestrals', 'alphaclash', 'wixoss'];
 
 /* ---------------- OCR ---------------- */
 let workerP = null;
 function loadScript(src) {
-  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Texterkennung konnte nicht geladen werden (keine Internetverbindung?)')); document.head.appendChild(s); });
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error(t('err.ocrLoad'))); document.head.appendChild(s); });
 }
 async function getWorker(onProgress) {
   if (!workerP) {
@@ -32,7 +47,7 @@ async function getWorker(onProgress) {
 }
 
 // Graustufen + Kontrast, lange Kante ~1800px: verbessert die Texterkennung deutlich.
-function prepare(img) {
+function prepare(img, sharpen) {
   const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
   const s = Math.min(2, 1800 / Math.max(iw, ih));
   const c = document.createElement('canvas');
@@ -45,13 +60,22 @@ function prepare(img) {
     v = Math.max(0, Math.min(255, (v - 128) * 1.35 + 128));
     p[i] = p[i + 1] = p[i + 2] = v;
   }
+  if (sharpen) { // Unschärfemaske für Kamerabilder: Buchstabenkanten werden klarer
+    const w = c.width, h = c.height, src = new Uint8ClampedArray(p.length / 4);
+    for (let i = 0, j = 0; j < src.length; i += 4, j++) src[j] = p[i];
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const j = y * w + x;
+      const v = 5 * src[j] - src[j - 1] - src[j + 1] - src[j - w] - src[j + w];
+      const o = j * 4; p[o] = p[o + 1] = p[o + 2] = v < 0 ? 0 : v > 255 ? 255 : v;
+    }
+  }
   g.putImageData(d, 0, 0);
   return c;
 }
 
-export async function ocr(img, onProgress) {
+export async function ocr(img, onProgress, sharpen) {
   const worker = await getWorker(onProgress);
-  const canvas = prepare(img);
+  const canvas = prepare(img, sharpen);
   const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
   // Zweiter Durchgang: unterer Rand vergrößert (Kartennummer, Setkürzel, Illustrator sind dort winzig gedruckt)
   let bottomText = '';
@@ -96,6 +120,8 @@ export function extractHints(o) {
   const t = o.text;
   const h = {};
   const num = t.match(/\b(\d{1,3})\s?\/\s?(\d{2,3})\b/); if (num) { h.number = num[1].replace(/^0+(?=\d)/, ''); h.total = num[2]; }
+  // Kartencodes wie OP01-001, BT1-084, LSS/W69-E001 (One Piece, Digimon, Weiß Schwarz, …)
+  h.codes = [...new Set((t.match(/\b(?:[A-Z0-9]{1,6}\/)?[A-Z0-9]{2,6}-[A-Z]{0,2}\d{2,3}[A-Za-z]?\b/g) || []))];
   const ygo = t.match(/\b([A-Z0-9]{2,5})-([A-Z]{2})?(\d{3})\b/); if (ygo) h.ygoCode = ygo[0];
   const op = t.match(/\b((?:OP|ST|EB|PRB)\d{2}-\d{3})\b/); if (op) h.opCode = op[1];
   const mset = t.match(/\b([A-Z0-9]{3,5})\s?[•·*]\s?(EN|DE|FR|IT|ES|PT|JA)\b/); if (mset) { h.setCode = mset[1].toLowerCase(); h.lang = mset[2].toLowerCase(); }
@@ -118,6 +144,8 @@ export function extractHints(o) {
     if (m) { for (const v of [`${m[1]} ${m[2]}`, `${m[1]}-${m[2]}`, m[1]]) if (!names.includes(v)) names.push(v); }
   }
   h.names = names;
+  // Bei manchen Spielen (One Piece, Weiß Schwarz) steht der Name unten: alle Zeilen nach Schriftgröße
+  h.namesAll = [...new Set(o.lines.filter((l) => /[A-Za-zÄÖÜäöüß]{3,}/.test(l.text) && l.conf > 40).sort((a, b) => rank(b) - rank(a)).map((l) => clean(l.text)).filter((c) => c.length >= 3 && c.length <= 40))].slice(0, 10);
   h.text = norm(t.replace(/\s+/g, ' '));
   return h;
 }
@@ -141,10 +169,10 @@ function overlap(ocrNorm, ...parts) {
 }
 
 /* ---------------- Datenbanken ---------------- */
-async function getJson(url) {
-  const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 12000);
+async function getJson(url, ms = 12000) {
+  const ctrl = new AbortController(); const tm = setTimeout(() => ctrl.abort(), ms);
   try { const r = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'application/json' } }); if (!r.ok) return null; return await r.json(); }
-  catch { return null; } finally { clearTimeout(t); }
+  catch { return null; } finally { clearTimeout(tm); }
 }
 const yearOf = (d) => (d ? Number(String(d).slice(0, 4)) || null : null);
 
@@ -288,13 +316,51 @@ async function lookupLorcana(h) {
   return out;
 }
 
+// --- Alle weiteren Spiele: tägliche Preisdatei als Kartenliste ---
+const dataCache = new Map();
+function priceData(game) {
+  if (!dataCache.has(game)) { const p = getJson(DATA_BASE + game + '.json', 60000); dataCache.set(game, p); p.then((d) => { if (!d) dataCache.delete(game); }); }
+  return dataCache.get(game);
+}
+const codeKey = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
+const baseName = (s) => String(s || '').replace(/\s*\([^)]*\)/g, '').replace(/\s+-\s+[A-Z0-9/]+-[A-Z0-9]+$/, '').trim();
+async function lookupPriceData(h, game) {
+  const d = await priceData(game);
+  if (!d) return [];
+  const rows = d.tp?.length ? d.tp : (d.cm || []).map((r) => [r[0], null, null, (/\(([^)]+)\)\s*$/.exec(r[0]) || [])[1] || null, null]);
+  const toCard = (r) => ({
+    game, gameLabel: GAME_LABELS[game] || d.label || game, name: baseName(r[0]), variante: (r[0].match(/\(([^)]+)\)/g) || []).map((x) => x.slice(1, -1)).filter((x) => !/^[\d\s-]+$/.test(x) && !codeKey(r[3]).endsWith(codeKey(x))).join(', ') || null,
+    setName: r[1], setCode: r[2], number: r[3], year: null, rarity: null, language: null, foil: /foil|holo|gold|parallel/i.test(r[0]),
+    image: r[4] ? `https://tcgplayer-cdn.tcgplayer.com/product/${r[4]}_in_1000x1000.jpg` : null,
+    link: r[4] ? `https://www.tcgplayer.com/product/${r[4]}` : null, sourceDb: d.tp?.length ? 'TCGplayer (TCGCSV)' : 'Cardmarket',
+  });
+  const out = [];
+  const names = [...new Set([...(h.names || []), ...(h.namesAll || [])])].slice(0, 12);
+  const nameScore = (r) => names.length ? Math.max(...names.map((n) => sim(n, baseName(r[0])))) : 0;
+  // 1) Kartencode (sehr eindeutig)
+  const codes = (h.codes || []).map(codeKey).filter((c) => c.length >= 5);
+  if (codes.length) {
+    for (const r of rows) { const k = codeKey(r[3]); if (k && codes.includes(k)) out.push({ card: toCard(r), score: 0.85 + 0.15 * nameScore(r) }); }
+  }
+  // 2) Name (unscharf)
+  if (!out.some((x) => x.score >= 0.95) && names.length) {
+    const seen = new Map();
+    for (const r of rows) { const b = baseName(r[0]); if (!seen.has(b)) seen.set(b, []); seen.get(b).push(r); }
+    const scored = [...seen.keys()].map((b) => ({ b, s: Math.max(...names.map((n) => sim(n, b))) })).filter((x) => x.s >= 0.6).sort((a, b) => b.s - a.s).slice(0, 4);
+    for (const { b, s } of scored) for (const r of seen.get(b).slice(0, 8)) out.push({ card: toCard(r), score: s * 0.95 + 0.05 * overlap(h.text, r[1]) });
+  }
+  return out;
+}
+
 const LOOKUPS = { mtg: lookupMtg, pokemon: lookupPokemon, yugioh: lookupYgo, lorcana: lookupLorcana };
+for (const g of DATA_GAMES) if (!LOOKUPS[g]) LOOKUPS[g] = (h) => lookupPriceData(h, g);
 export const SUPPORTED = Object.keys(LOOKUPS);
 
 // Gesamt: Kandidaten sortiert, doppelte entfernt.
-export async function findCards(hints, games) {
+export async function findCards(hints, games, only) {
   const tried = [...new Set(games.filter((g) => LOOKUPS[g]))];
-  if (!tried.length) tried.push('mtg', 'pokemon', 'yugioh');
+  if (!tried.length && !only) tried.push('mtg', 'pokemon', 'yugioh');
+  hints = { names: [], codes: [], ...hints };
   // nur die erkannte Kartenart (+ ggf. zweite) durchsuchen, damit Störtext keine falschen Spiele trifft
   let all = [];
   for (const g of tried) {
@@ -307,17 +373,20 @@ export async function findCards(hints, games) {
   return all.filter((x) => x.score >= 0.5).slice(0, 12);
 }
 
-export async function recognizeFree(img, { onProgress, onStep } = {}) {
-  onStep?.('Lese den Text auf der Karte …');
-  const o = await ocr(img, onProgress);
-  const det = detectGame(o.text);
+// game: fest eingestellte Kartenart oder 'auto'/leer (dann bestimmt die App sie selbst)
+export async function recognizeFree(img, { onProgress, onStep, game, sharpen } = {}) {
+  onStep?.(t('step.read'));
+  const o = await ocr(img, onProgress, sharpen);
+  const fixed = game && game !== 'auto' && LOOKUPS[game] ? game : null;
+  const det = fixed ? { game: fixed, ranked: [fixed] } : detectGame(o.text);
   const hints = extractHints(o);
-  onStep?.(det.game ? `Kartenart erkannt: ${GAME_LABELS[det.game] || det.game}. Suche in der Kartendatenbank …` : 'Suche in den Kartendatenbanken …');
-  const cands = hints.names.length || hints.ygoCode ? await findCards(hints, det.ranked) : [];
+  onStep?.(det.game ? t('step.game', { g: GAME_LABELS[det.game] || det.game }) : t('step.search'));
+  const has = hints.names.length || hints.ygoCode || hints.codes.length;
+  const cands = has ? await findCards(hints, det.ranked, !!fixed) : [];
   return { ocrText: o.text, detected: det.game, hints, candidates: cands };
 }
 
 export async function searchByName(name, game) {
   const h = { names: [name] };
-  return findCards(h, game && LOOKUPS[game] ? [game] : SUPPORTED);
+  return findCards(h, game && LOOKUPS[game] ? [game] : ['mtg', 'pokemon', 'yugioh', 'lorcana', 'onepiece'], !!game);
 }
