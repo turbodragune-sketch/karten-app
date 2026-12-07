@@ -48,12 +48,15 @@
         </button>
         <div class="live-bar top-bar" id="liveTop" hidden>
           <button type="button" class="round" id="liveClose" data-i18n-aria="live.close"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
-          <span class="chip" id="liveGame"></span>
+          <button type="button" class="chip" id="liveGame" data-i18n-title="live.changeGame"></button>
           <button type="button" class="round" id="liveTorch" data-i18n-aria="live.torch" aria-pressed="false" style="visibility:hidden"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M8 2h8l-1 6H9L8 2zm1 7h6v4l-2 9h-2l-2-9V9z" fill="currentColor"/></svg></button>
         </div>
         <div class="live-bar bottom-bar" id="liveBottom" hidden>
+          <button type="button" class="round" id="liveZoom" data-i18n-aria="live.zoom" style="visibility:hidden"><b>1×</b></button>
           <button type="button" class="shutter" id="liveShot" data-i18n-aria="live.shutter"><span></span></button>
+          <button type="button" class="round" id="liveSwitch" data-i18n-aria="live.switch" style="visibility:hidden"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 13a3 3 0 0 1 5.2-2M15 13a3 3 0 0 1-5.2 2M14 9.5V11h-1.5M10 16.5V15h1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
         </div>
+        <div id="gamePick" class="game-pick" hidden></div>
       </div>
 
       <div class="actions">

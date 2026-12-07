@@ -1,7 +1,7 @@
 // Karten-Scanner – reines ES-Modul, kein Build-Schritt.
 // Erkennung: kostenlos per Texterkennung + freie Datenbanken (Standard),
 // optional Google Gemini (Gratis-Kontingent) oder Claude (kostenpflichtig).
-import { recognizeFree, findCards, searchByName, warmup, GAME_LABELS, SUPPORTED } from './erkennung.js';
+import { recognizeFree, findCards, searchByName, warmup, preloadIndex, GAME_LABELS, SUPPORTED } from './erkennung.js';
 import { t, setLang, getLang, detectLang, applyI18n, locale, LANGUAGES } from './i18n.js';
 import { Kamera, sample, sharpness, motion } from './kamera.js';
 
@@ -270,7 +270,9 @@ const searchHtml = () => `<form class="refine" id="searchForm">
     <select id="searchGame" aria-label="${esc(t('p.kind'))}"><option value="">${esc(t('p.allGames'))}</option>${SUPPORTED.map((g) => `<option value="${g}" ${g === settings.game ? 'selected' : ''}>${esc(GAME_LABELS[g])}</option>`).join('')}</select>
     <button class="btn small" type="submit">${esc(t('p.searchBtn'))}</button></form>`;
 
-const sheetHead = () => (live.cam ? `<div class="sheet-head"><span class="grab" aria-hidden="true"></span><button type="button" class="round dark" id="sheetClose" aria-label="${esc(t('sheet.close'))}"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button></div>` : '');
+const sheetHead = () => (live.cam ? `<div class="sheet-head"><button type="button" class="back-btn" data-close-sheet>‹ ${esc(t('sheet.back'))}</button><span class="grab" aria-hidden="true"></span><button type="button" class="round dark" data-close-sheet aria-label="${esc(t('sheet.close'))}"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button></div>` : '');
+// Immer sichtbarer Knopf unten: zurück zur Kamera (im Vollbild) bzw. Scan neu starten (auf der Seite)
+const sheetFoot = () => `<div class="sheet-foot"><button type="button" class="btn primary wide" ${live.cam ? 'data-close-sheet' : 'data-scan-again'}>📷 ${esc(t('sheet.again'))}</button></div>`;
 
 function renderProfile() {
   const el = ui.profile; const c = current?.card;
@@ -278,7 +280,7 @@ function renderProfile() {
   const hide = live.cam && !live.sheet; // im Vollbild-Scan nur nach Tippen aufs Preisschild
   if (!c || c.erkannt === false) {
     el.innerHTML = `${sheetHead()}<p>${esc(c?.hinweis || t('p.notMatched'))}</p>${candidatesHtml()}<h3>${esc(t('p.search'))}</h3>${searchHtml()}
-      ${current.ocrText ? `<details><summary>${esc(t('p.ocr'))}</summary><pre class="small">${esc(current.ocrText)}</pre></details>` : ''}`;
+      ${current.ocrText ? `<details><summary>${esc(t('p.ocr'))}</summary><pre class="small">${esc(current.ocrText)}</pre></details>` : ''}${sheetFoot()}`;
     el.hidden = hide; return;
   }
   const p = current.prices; const mode = P().getMode();
@@ -324,12 +326,13 @@ function renderProfile() {
       ${current.id ? `<button class="btn" type="button" id="delBtn">${esc(t('p.remove'))}</button>` : ''}
     </div>
     ${candidatesHtml()}
-    <h3>${esc(t('p.wrong'))}</h3>${searchHtml()}`;
+    <h3>${esc(t('p.wrong'))}</h3>${searchHtml()}${sheetFoot()}`;
   el.hidden = hide;
 }
 
 ui.profile.addEventListener('click', async (e) => {
-  if (e.target.closest('#sheetClose')) { closeSheet(); return; }
+  if (e.target.closest('[data-close-sheet]')) { closeSheet(); return; }
+  if (e.target.closest('[data-scan-again]')) { startLive(); return; }
   const cand = e.target.closest('.cand');
   if (cand) { const x = current.candidates[Number(cand.dataset.i)]; if (x) { const keep = current.card ? { condition: current.card.condition, conditionScore: current.card.conditionScore, conditionNote: current.card.conditionNote } : {}; await selectCard({ ...x.card, ...keep, confidence: null }); if (live.cam) live.card = current.card; ui.profile.scrollTo?.({ top: 0, behavior: 'smooth' }); if (!live.cam) ui.profile.scrollIntoView({ behavior: 'smooth' }); } return; }
   if (e.target.id === 'saveBtn' && !current.id) { saveCurrent(); renderProfile(); }
@@ -473,7 +476,7 @@ $('#onboard').addEventListener('click', (e) => {
 $('#onboard').addEventListener('change', (e) => { if (e.target.id === 'obMore' && e.target.value) { settings.game = e.target.value; saveSettings(); updateGameNow(); fillSettings(); drawOnboarding(); } });
 
 /* ---------- Live-Scan im Vollbild ---------- */
-const liveUi = { video: $('#live'), guide: $('#guide'), hint: $('#liveHint'), btn: $('#liveBtn'), torch: $('#liveTorch'), shot: $('#liveShot') };
+const liveUi = { video: $('#live'), guide: $('#guide'), hint: $('#liveHint'), btn: $('#liveBtn'), torch: $('#liveTorch'), shot: $('#liveShot'), zoom: $('#liveZoom'), sw: $('#liveSwitch'), game: $('#liveGame'), pick: $('#gamePick') };
 const stage = $('#stage');
 const live = { cam: null, timer: null, busy: false, lastKey: null, hits: 0, card: null, prev: null, best: null, stableSince: 0, lastOcr: 0, fails: 0, sheet: false, needsMotion: false, okAt: 0 };
 const hint = (s) => { liveUi.hint.textContent = s; liveUi.hint.hidden = !s; };
@@ -507,12 +510,12 @@ async function startLive() {
   liveUi.video.hidden = false; liveUi.guide.hidden = false; $('#liveTop').hidden = false; $('#liveBottom').hidden = false;
   liveUi.guide.appendChild(ui.tag); // Preisschild klebt an der Karte
   ui.img.hidden = true; ui.ph.hidden = true; ui.tag.hidden = true; ui.profile.hidden = true;
-  warmup();
+  warmup(); preloadIndex(settings.game);
   try { await cam.start(); } catch (e) { stopLive(); setStatus(t('live.denied'), true); return; }
   live.cam = cam;
   Object.assign(live, { lastKey: null, hits: 0, card: null, prev: null, best: null, stableSince: performance.now(), lastOcr: 0, fails: 0, sheet: false, needsMotion: false });
   current = null; renderPriceTag();
-  liveUi.torch.style.visibility = cam.hasTorch ? 'visible' : 'hidden'; liveUi.torch.setAttribute('aria-pressed', 'false');
+  liveControls(); liveUi.torch.setAttribute('aria-pressed', 'false');
   updateGameNow(); hint(t('live.hint'));
   try { await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }); } catch {}
   try { await screen.orientation?.lock?.('portrait'); } catch {}
@@ -520,8 +523,39 @@ async function startLive() {
   live.timer = setInterval(liveTick, 120);
 }
 
+function liveControls() {
+  const cam = live.cam; if (!cam) return;
+  liveUi.torch.style.visibility = cam.hasTorch ? 'visible' : 'hidden';
+  liveUi.zoom.style.visibility = cam.hasZoom ? 'visible' : 'hidden';
+  liveUi.zoom.firstElementChild.textContent = (cam.zoomLevel > 1 ? Math.round(cam.zoomLevel) : 1) + '×';
+  cam.backCameras().then((l) => { liveUi.sw.style.visibility = l.length > 1 ? 'visible' : 'hidden'; }).catch(() => {});
+}
+function resetLiveResult() {
+  live.card = null; live.lastKey = null; live.hits = 0; live.fails = 0; live.needsMotion = false; live.refined = null;
+  current = null; liveUi.guide.classList.remove('ok'); renderPriceTag(); hint(t('live.hint'));
+}
+function openGamePick() {
+  live.sheet = true; // Scan pausieren
+  const rest = SUPPORTED.filter((x) => !MAIN_GAMES.includes(x)).sort((a, b) => gameLabel(a).localeCompare(gameLabel(b)));
+  const opt = (g) => `<button type="button" class="ob-opt" data-game="${g}" aria-pressed="${settings.game === g}"><b>${esc(gameLabel(g))}</b></button>`;
+  liveUi.pick.innerHTML = `<div class="ob-card"><div class="sheet-head"><span class="grab" aria-hidden="true"></span><button type="button" class="round dark" data-pick-close aria-label="${esc(t('sheet.close'))}">✕</button></div>
+    <h2>${esc(t('live.pickGame'))}</h2>${opt('auto')}<div class="ob-grid">${MAIN_GAMES.map(opt).join('')}</div>
+    <label class="ob-more"><span>${esc(t('ob.game.more'))}</span><select id="pickMore"><option value="">–</option>${rest.map((x) => `<option value="${x}" ${settings.game === x ? 'selected' : ''}>${esc(gameLabel(x))}</option>`).join('')}</select></label></div>`;
+  liveUi.pick.hidden = false;
+}
+function closeGamePick(g) {
+  liveUi.pick.hidden = true; live.sheet = false; live.stableSince = performance.now();
+  if (g && g !== settings.game) { settings.game = g; saveSettings(); updateGameNow(); fillSettings(); preloadIndex(g); resetLiveResult(); }
+}
+liveUi.game.addEventListener('click', openGamePick);
+liveUi.pick.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.game) closeGamePick(b.dataset.game); else if (b.hasAttribute('data-pick-close')) closeGamePick(); });
+liveUi.pick.addEventListener('change', (e) => { if (e.target.id === 'pickMore' && e.target.value) closeGamePick(e.target.value); });
+liveUi.zoom.addEventListener('click', async () => { await live.cam?.toggleZoom(); liveControls(); });
+liveUi.sw.addEventListener('click', async () => { if (!live.cam) return; try { await live.cam.next(); liveControls(); hint(t('live.camNext')); live.prev = null; } catch (e) { hint(e.message || String(e)); } });
+
 function stopLive(fromPop) {
   clearInterval(live.timer); live.timer = null;
+  liveUi.pick.hidden = true;
   const had = !!live.cam;
   live.cam?.stop(); live.cam = null; live.sheet = false;
   document.body.classList.remove('live', 'sheet-open');
@@ -534,7 +568,7 @@ function stopLive(fromPop) {
   if (current?.card) { ui.img.src = current.image; ui.img.hidden = false; ui.ph.hidden = true; renderHeading(); renderPriceTag(); renderProfile(); }
   else { ui.ph.hidden = false; ui.tag.hidden = true; ui.title.textContent = t('scan.title'); ui.sub.textContent = t('scan.sub'); }
 }
-window.addEventListener('popstate', () => { if (live.ignorePop) { live.ignorePop = false; return; } if (live.cam) { if (live.sheet) closeSheet(true); else stopLive(true); } });
+window.addEventListener('popstate', () => { if (live.ignorePop) { live.ignorePop = false; return; } if (live.cam && !liveUi.pick.hidden) { closeGamePick(); history.pushState({ live: 1 }, ''); return; } if (live.cam) { if (live.sheet) closeSheet(true); else stopLive(true); } });
 
 function liveTick() {
   const v = liveUi.video;
@@ -565,12 +599,15 @@ async function runOcr(canvas, isPhoto) {
     const best = r.candidates[0];
     if (!best || best.score < (isPhoto ? 0.6 : 0.75)) {
       live.fails++;
-      if (live.card && Date.now() - live.okAt < 6000) return;
+      if (live.fails % 2 === 1) live.cam.refocus(); // Autofokus neu anstoßen
+      if (live.fails === 4 && !live.card) { hint(t('live.blurTip')); return; }
+      if (live.card && Date.now() - live.okAt < 6000) { hint(''); return; }
       liveUi.guide.classList.remove('ok');
       hint(r.hints.names[0] ? `${t('live.reading')} „${r.hints.names[0]}“` : t('live.hint'));
       return;
     }
     const key = [best.card.game, best.card.name, best.card.setCode, best.card.number].join('|');
+    if (isPhoto && live.refine) live.refine = null;
     live.hits = key === live.lastKey ? live.hits + 1 : 1; live.lastKey = key;
     // sofort bei sehr sicherem Treffer oder Foto, sonst nach zweimal gleichem Ergebnis
     if (best.score >= 0.9 || isPhoto || live.hits >= 2) {
@@ -580,8 +617,11 @@ async function runOcr(canvas, isPhoto) {
         navigator.vibrate?.(25);
         live.card = { ...best.card, _key: key, confidence: Math.min(1, best.score), condition: null };
         current = { card: live.card, prices: null, image: canvas.toDataURL('image/jpeg', 0.88), thumb: toJpeg(canvas, 360, 0.75), candidates: r.candidates, ocrText: r.ocrText };
+        // Nur der Name war lesbar (keine Nummer): mit einem scharfen Foto den genauen Druck nachprüfen
+        live.refine = !isPhoto && !r.hints.number && !(r.hints.codes || []).length && live.cam.capture ? key : null;
         await selectCard(live.card);
-      }
+        if (live.refine && live.cam && live.card?._key === key) setTimeout(() => { if (live.refine === key && live.cam && !live.sheet) runPhoto(); }, 300);
+      } else if (isPhoto && live.refine) live.refine = null;
     }
   } catch (e) { if (!live.card) hint(e.message || String(e)); }
   finally { live.busy = false; }
@@ -626,7 +666,7 @@ function closeSheet(fromPop) {
 liveUi.btn.addEventListener('click', () => (live.cam ? stopLive() : startLive()));
 $('#liveClose').addEventListener('click', () => stopLive());
 liveUi.torch.addEventListener('click', async () => { const on = await live.cam?.torch(!live.cam.torchOn); liveUi.torch.setAttribute('aria-pressed', String(!!on)); });
-liveUi.shot.addEventListener('click', () => { live.card = null; live.lastKey = null; runPhoto(); });
+liveUi.shot.addEventListener('click', () => { live.lastKey = null; live.okAt = 0; runPhoto(); });
 ui.tag.addEventListener('click', () => { if (live.cam) openSheet(); else ui.profile.scrollIntoView({ behavior: 'smooth' }); });
 // Tippen ins Bild: dort scharfstellen
 liveUi.video.addEventListener('click', (e) => {
@@ -655,7 +695,7 @@ applyI18n(); fillSettings(); updateBadge(); initModes(); updateGameNow();
 show(['scan', 'sammlung', 'einstellungen'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'scan');
 if (!settings.onboarded) openOnboarding();
 // Texterkennung schon im Hintergrund laden, damit der erste Scan nicht wartet
-if (settings.engine === 'free') setTimeout(() => warmup(), 1500);
+if (settings.engine === 'free') setTimeout(() => { warmup(); preloadIndex(settings.game); }, 1500);
 // Testhilfe: ?debug blendet eine Karte im Live-Scan ein, ohne Texterkennung
 if (/[?&]debug\b/.test(location.search)) window.kartenDebug = { async show(card) { live.card = card; current = { card, prices: null, image: '', thumb: '', candidates: [] }; await selectCard(card); } };
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
