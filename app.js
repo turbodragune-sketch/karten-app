@@ -1,7 +1,7 @@
 // Karten-Scanner – reines ES-Modul, kein Build-Schritt.
 // Erkennung: kostenlos per Texterkennung + freie Datenbanken (Standard),
 // optional Google Gemini (Gratis-Kontingent) oder Claude (kostenpflichtig).
-import { recognizeFree, findCards, searchByName, warmup, preloadIndex, GAME_LABELS, SUPPORTED } from './erkennung.js';
+import { recognizeFree, findCards, searchByName, warmup, preloadIndex, preloadBild, matchImage, cardFromId, GAME_LABELS, SUPPORTED } from './erkennung.js';
 import { t, setLang, getLang, detectLang, applyI18n, locale, LANGUAGES } from './i18n.js';
 import { Kamera, sample, sharpness, motion } from './kamera.js';
 
@@ -510,7 +510,7 @@ async function startLive() {
   liveUi.video.hidden = false; liveUi.guide.hidden = false; $('#liveTop').hidden = false; $('#liveBottom').hidden = false;
   liveUi.guide.appendChild(ui.tag); // Preisschild klebt an der Karte
   ui.img.hidden = true; ui.ph.hidden = true; ui.tag.hidden = true; ui.profile.hidden = true;
-  warmup(); preloadIndex(settings.game);
+  warmup(); preloadIndex(settings.game); preloadBild(settings.game);
   try { await cam.start(); } catch (e) { stopLive(); setStatus(t('live.denied'), true); return; }
   live.cam = cam;
   Object.assign(live, { lastKey: null, hits: 0, card: null, prev: null, best: null, stableSince: performance.now(), lastOcr: 0, fails: 0, sheet: false, needsMotion: false });
@@ -531,6 +531,7 @@ function liveControls() {
   cam.backCameras().then((l) => { liveUi.sw.style.visibility = l.length > 1 ? 'visible' : 'hidden'; }).catch(() => {});
 }
 function resetLiveResult() {
+  live.hashKey = null; live.hashHits = 0;
   live.card = null; live.lastKey = null; live.hits = 0; live.fails = 0; live.needsMotion = false; live.refined = null;
   current = null; liveUi.guide.classList.remove('ok'); renderPriceTag(); hint(t('live.hint'));
 }
@@ -545,7 +546,7 @@ function openGamePick() {
 }
 function closeGamePick(g) {
   liveUi.pick.hidden = true; live.sheet = false; live.stableSince = performance.now();
-  if (g && g !== settings.game) { settings.game = g; saveSettings(); updateGameNow(); fillSettings(); preloadIndex(g); resetLiveResult(); }
+  if (g && g !== settings.game) { settings.game = g; saveSettings(); updateGameNow(); fillSettings(); preloadIndex(g); preloadBild(g); resetLiveResult(); }
 }
 liveUi.game.addEventListener('click', openGamePick);
 liveUi.pick.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.game) closeGamePick(b.dataset.game); else if (b.hasAttribute('data-pick-close')) closeGamePick(); });
@@ -580,6 +581,8 @@ function liveTick() {
   if (mo > 10) { live.stableSince = now; live.best = null; live.needsMotion = false; }
   // nur das schärfste ruhige Bild der letzten Augenblicke merken
   if (!live.best || sh > live.best.sharp * 1.05) live.best = { sharp: sh, canvas: cropFrom(v, r), r };
+  // Bildabgleich: sehr schnell, läuft öfter als die Texterkennung
+  if (!live.hashBusy && !live.needsMotion && now - (live.lastHash || 0) > 220 && now - live.stableSince > 150) hashStep(r);
   if (live.busy) return;
   const stable = now - live.stableSince;
   if (live.needsMotion && now - live.lastOcr < 5000) return; // Karte liegt still und ist erkannt: Akku sparen
@@ -589,6 +592,45 @@ function liveTick() {
   // nach zwei Fehlversuchen ein echtes Foto in voller Auflösung (wie bei „Foto“)
   if (!live.card && live.fails >= 2 && live.fails % 2 === 0 && live.cam.capture) runPhoto();
   else runOcr(best.canvas, false);
+}
+
+// Schwellen für den Bildabgleich (512 Bit): Abstand zum besten Treffer und Vorsprung vor dem nächsten anderen Namen
+const HASH_SURE = { d: 110, gap: 40 }, HASH_OK = { d: 150, gap: 24 };
+async function hashStep(r) {
+  live.hashBusy = true; live.lastHash = performance.now();
+  try {
+    const m = await matchImage(liveUi.video, r, settings.game);
+    if (!m || !live.cam || live.sheet) return;
+    const ok = m.d <= HASH_OK.d && m.gap >= HASH_OK.gap;
+    const sure = m.d <= HASH_SURE.d && m.gap >= HASH_SURE.gap;
+    const hk = m.game + '|' + m.id;
+    live.hashHits = ok && hk === live.hashKey ? (live.hashHits || 0) + 1 : ok ? 1 : 0; live.hashKey = hk;
+    if (!(sure || live.hashHits >= 2)) return;
+    if (live.card?._hid === hk) { live.okAt = Date.now(); return; }
+    await showFromHash(m, hk);
+  } catch (e) { console.warn('Bildabgleich', e); }
+  finally { live.hashBusy = false; }
+}
+async function showFromHash(m, hk) {
+  navigator.vibrate?.(25);
+  live.okAt = Date.now(); live.needsMotion = true; live.fails = 0; live.refine = null;
+  liveUi.guide.classList.add('ok'); hint('');
+  // Name sofort zeigen, Details und Preis folgen
+  const quickCard = { game: m.game, gameLabel: GAME_LABELS[m.game], name: m.name, _hid: hk, _key: hk };
+  live.card = quickCard;
+  const r = guideRect(); const shot = r ? cropFrom(liveUi.video, r, 700) : null;
+  current = { card: quickCard, prices: null, loadingPrices: true, image: shot ? shot.toDataURL('image/jpeg', 0.85) : '', thumb: shot ? toJpeg(shot, 360, 0.75) : '', candidates: [] };
+  renderPriceTag();
+  const full = await cardFromId(m.game, m.id, getLang() === 'de' ? 'de' : 'en').catch(() => null);
+  if (live.card !== quickCard) return;
+  const card = full ? { ...full, confidence: Math.max(0, Math.min(1, 1 - m.d / 256)), condition: null } : quickCard;
+  card._hid = hk; card._key = [card.game, card.name, card.setCode, card.number].join('|');
+  live.card = card; live.lastKey = card._key;
+  // andere Drucke mit gleichem Bild als Auswahl im Datenblatt
+  Promise.all((m.alts || []).slice(0, 4).map((id) => cardFromId(m.game, id, getLang() === 'de' ? 'de' : 'en').catch(() => null))).then((alts) => {
+    if (current?.card === card) { current.candidates = alts.filter(Boolean).map((c) => ({ card: c, score: 0.9 })); if (live.sheet) renderProfile(); }
+  });
+  await selectCard(card);
 }
 
 async function runOcr(canvas, isPhoto) {
@@ -695,7 +737,7 @@ applyI18n(); fillSettings(); updateBadge(); initModes(); updateGameNow();
 show(['scan', 'sammlung', 'einstellungen'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'scan');
 if (!settings.onboarded) openOnboarding();
 // Texterkennung schon im Hintergrund laden, damit der erste Scan nicht wartet
-if (settings.engine === 'free') setTimeout(() => { warmup(); preloadIndex(settings.game); }, 1500);
+if (settings.engine === 'free') setTimeout(() => { warmup(); preloadIndex(settings.game); preloadBild(settings.game); }, 1500);
 // Testhilfe: ?debug blendet eine Karte im Live-Scan ein, ohne Texterkennung
 if (/[?&]debug\b/.test(location.search)) window.kartenDebug = { async show(card) { live.card = card; current = { card, prices: null, image: '', thumb: '', candidates: [] }; await selectCard(card); } };
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

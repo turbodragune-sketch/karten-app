@@ -6,6 +6,7 @@
 // Später in der nativen App (Capacitor) kann ocr() durch ML Kit ersetzt werden, der Rest bleibt gleich.
 
 import { t } from './i18n.js';
+import { W, H, toGray, decodeIndex, matchCrop, regionOf } from './bildhash.js';
 
 const TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js';
 // Tägliche Preisdateien (tools/preise-sync.mjs) dienen auch als Kartenliste für Spiele ohne freie Karten-API
@@ -308,11 +309,11 @@ async function pokemonByNumber(h) {
 // Schneller Weg: Liste aller Pokémon-Karten (Name, Nummer, ID) einmal laden und im Gerät zwischenspeichern.
 // Abgleich von Name + Nummer passiert dann lokal; nur die gefundene Karte wird noch abgefragt.
 const IDX_TTL = 3 * 864e5;
-async function cachedJson(url, ms = 30000) {
+async function cachedJson(url, ms = 30000, ttl = IDX_TTL) {
   try {
     const c = await caches.open('kartenapp-index');
     const hit = await c.match(url);
-    if (hit && Date.now() - Number(hit.headers.get('x-saved') || 0) < IDX_TTL) return await hit.json();
+    if (hit && Date.now() - Number(hit.headers.get('x-saved') || 0) < ttl) return await hit.json();
     const d = await getJson(url, ms);
     if (d) await c.put(url, new Response(JSON.stringify(d), { headers: { 'content-type': 'application/json', 'x-saved': String(Date.now()) } }));
     else if (hit) return await hit.json();
@@ -437,9 +438,12 @@ function priceData(game) {
 }
 const codeKey = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
 const baseName = (s) => String(s || '').replace(/\s*\([^)]*\)/g, '').replace(/\s+-\s+[A-Z0-9/]+-[A-Z0-9]+$/, '').trim();
-async function lookupPriceData(h, game) {
+// Hilfen je Spiel einmal vorbereiten (Kartenzeilen, Cardmarket-Zuordnung)
+const dataHelp = new Map();
+async function dataHelpers(game) {
+  if (dataHelp.has(game)) return dataHelp.get(game);
   const d = await priceData(game);
-  if (!d) return [];
+  if (!d) return null;
   const rows = d.tp?.length ? d.tp : (d.cm || []).map((r) => [r[0], null, null, (/\(([^)]+)\)\s*$/.exec(r[0]) || [])[1] || null, null]);
   const toCard = (r) => ({
     game, gameLabel: GAME_LABELS[game] || d.label || game, name: baseName(r[0]), variante: (r[0].match(/\(([^)]+)\)/g) || []).map((x) => x.slice(1, -1)).filter((x) => !/^[\d\s-]+$/.test(x) && !codeKey(r[3]).endsWith(codeKey(x))).join(', ') || null,
@@ -451,6 +455,14 @@ async function lookupPriceData(h, game) {
   const cmBy = new Map();
   for (const r of d.cm || []) { const m = /\(([^)]+)\)\s*$/.exec(r[0]); const k = codeKey(m ? m[1] : '') + '|' + norm(baseName(r[0])); if (!cmBy.has(k)) cmBy.set(k, r); }
   const cmOf = (r) => { const x = cmBy.get(codeKey(r[3]) + '|' + norm(baseName(r[0]))); return x ? cmQuick(x[2], x[3], x[4], x[5]) : null; };
+  const byPid = new Map(rows.filter((r) => r[4]).map((r) => [String(r[4]), r]));
+  const hp = { rows, toCard, byPid };
+  dataHelp.set(game, hp); return hp;
+}
+async function lookupPriceData(h, game) {
+  const hp = await dataHelpers(game);
+  if (!hp) return [];
+  const { rows, toCard } = hp;
   const out = [];
   const names = [...new Set([...(h.names || []), ...(h.namesAll || [])])].slice(0, 12);
   const nameScore = (r) => names.length ? Math.max(...names.map((n) => sim(n, baseName(r[0])))) : 0;
@@ -467,6 +479,57 @@ async function lookupPriceData(h, game) {
     for (const { b, s } of scored) for (const r of seen.get(b).slice(0, 8)) out.push({ card: toCard(r), score: s * 0.95 + 0.05 * overlap(h.text, r[1]) });
   }
   return out;
+}
+
+/* ---------------- Bildabgleich (wie die großen Scanner-Apps) ---------------- */
+const BILD_BASE = 'https://raw.githubusercontent.com/turbodragune-sketch/karten-app/bilddaten/';
+const bildIdx = {};
+export function loadBildIndex(game) {
+  if (!bildIdx[game]) {
+    bildIdx[game] = { p: cachedJson(BILD_BASE + game + '.json', 90000, 864e5).then((j) => { if (!j?.ids?.length) throw new Error('leer'); const ix = decodeIndex(j); bildIdx[game].ix = ix; return ix; }) };
+    bildIdx[game].p.catch(() => { setTimeout(() => delete bildIdx[game], 60000); });
+  }
+  return bildIdx[game].p;
+}
+export const bildGames = (game) => (game && game !== 'auto' ? [game] : ['pokemon', 'mtg', 'yugioh']);
+export function preloadBild(game) { for (const g of bildGames(game)) loadBildIndex(g).catch(() => {}); }
+let hcv = null, hctx = null;
+// src: Video/Canvas/Bild, r: Ausschnitt {sx, sy, sw, sh} (Rahmen mit Rand). Nur bereits geladene Indizes werden genutzt.
+export async function matchImage(src, r, game) {
+  if (!hcv) { hcv = document.createElement('canvas'); hcv.width = W; hcv.height = H; hctx = hcv.getContext('2d', { willReadFrequently: true }); hctx.imageSmoothingQuality = 'high'; }
+  const getGray = ([x, y, w, h]) => { hctx.drawImage(src, r.sx + x, r.sy + y, w, h, 0, 0, W, H); return toGray(hctx.getImageData(0, 0, W, H).data, 4); };
+  const res = [];
+  for (const g of bildGames(game)) {
+    const ix = bildIdx[g]?.ix; if (!ix) { loadBildIndex(g).catch(() => {}); continue; }
+    const top = await matchCrop(ix, getGray, r.sw, r.sh, ix.region || regionOf(g));
+    const b = top[0]; if (!b) continue;
+    const name = ix.names[ix.ni[b.i]];
+    const other = top.find((x) => ix.names[ix.ni[x.i]] !== name);
+    res.push({ game: g, id: ix.ids[b.i], name, d: b.d, gap: other ? other.d - b.d : 64, alts: top.filter((x) => x.i !== b.i && ix.names[ix.ni[x.i]] === name).slice(0, 6).map((x) => ix.ids[x.i]) });
+  }
+  if (!res.length) return null;
+  res.sort((a, b) => a.d - b.d);
+  const best = res[0];
+  if (res[1]) best.gap = Math.min(best.gap, res[1].d - best.d);
+  return best;
+}
+// Vollständige Kartendaten zu einem Bildtreffer
+export async function cardFromId(game, id, lang = 'de') {
+  if (game === 'pokemon' || game === 'pokemonjp') return (await fromTcgdex(lang, { id })) || (await fromTcgdex('en', { id }));
+  if (game === 'mtg') {
+    const [set, num] = id.split('/');
+    const c = (lang !== 'en' && (await getJson(`https://api.scryfall.com/cards/${encodeURIComponent(set)}/${encodeURIComponent(num)}/${lang}`))) || (await getJson(`https://api.scryfall.com/cards/${encodeURIComponent(set)}/${encodeURIComponent(num)}`));
+    return c?.object === 'card' ? fromScryfall(c) : null;
+  }
+  if (game === 'yugioh') {
+    const [cid, img] = id.split(':');
+    const c = await getJson('https://db.ygoprodeck.com/api/v7/cardinfo.php?id=' + encodeURIComponent(cid));
+    const x = c?.data?.[0]; if (!x) return null;
+    const card = fromYgo(x); const im = (x.card_images || []).find((i) => String(i.id) === img); if (im) card.image = im.image_url;
+    return card;
+  }
+  const hp = await dataHelpers(game); const r = hp?.byPid.get(String(id));
+  return r ? hp.toCard(r) : null;
 }
 
 const LOOKUPS = { mtg: lookupMtg, pokemon: lookupPokemon, yugioh: lookupYgo, lorcana: lookupLorcana };
