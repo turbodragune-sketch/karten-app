@@ -55,14 +55,16 @@ const SOURCES = {
     const bulk = (list.data || []).find((x) => x.type === 'unique_artwork') || (list.data || []).find((x) => x.type === 'oracle_cards');
     if (!bulk) throw new Error('Scryfall: keine passende Bulk-Datei (' + types.join(', ') + ')');
     // Feldname der Download-Adresse kann sich ändern: alle bekannten probieren, sonst Detailseite laden
-    const findUrl = (o) => o.download_uri || o.download_url || Object.values(o).find((v) => typeof v === 'string' && /^https:\/\/.*\.json(\.gz)?(\?.*)?$/.test(v) && !/api\.scryfall\.com\/bulk-data/.test(v));
+    const findUrl = (o) => o.download_uri || o.download_url || o.jsonl_download_uri || Object.values(o).find((v) => typeof v === 'string' && /^https:\/\/.*\.jsonl?(\.gz)?(\?.*)?$/.test(v) && !/api\.scryfall\.com\/bulk-data/.test(v));
     let url = findUrl(bulk);
     if (!url && bulk.uri) url = findUrl(await json(bulk.uri));
     if (!url) throw new Error('Scryfall: keine Download-Adresse. Felder: ' + Object.keys(bulk).join(', '));
     console.log('Scryfall-Download:', url);
-    let all;
-    if (/\.gz(\?|$)/.test(url)) { const { gunzipSync } = await import('node:zlib'); all = JSON.parse(gunzipSync(await bytes(url)).toString('utf8')); }
-    else all = await json(url);
+    // .json oder .jsonl (eine Karte pro Zeile), evtl. gzip-komprimiert
+    let buf = await bytes(url); if (!buf) throw new Error('Scryfall-Download fehlgeschlagen');
+    if (buf[0] === 0x1f && buf[1] === 0x8b) { const { gunzipSync } = await import('node:zlib'); buf = gunzipSync(buf); }
+    const txt = buf.toString('utf8').trim();
+    const all = txt.startsWith('[') ? JSON.parse(txt) : txt.split('\n').filter(Boolean).map((l) => JSON.parse(l));
     return all.filter((c) => !c.digital && (c.image_uris?.small || c.card_faces?.[0]?.image_uris?.small))
       .map((c) => ({ id: `${c.set}/${c.collector_number}`, name: c.name, img: c.image_uris?.small || c.card_faces[0].image_uris.small }));
   },
