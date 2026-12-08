@@ -49,8 +49,10 @@ const SOURCES = {
   async mtg() {
     // Liste aller Bulk-Dateien holen und die mit einem Bild je Artwork nehmen
     const list = await json('https://api.scryfall.com/bulk-data');
-    const bulk = (list.data || []).find((x) => x.type === 'unique_artwork');
-    if (!bulk?.download_uri) throw new Error('Scryfall: unique_artwork nicht gefunden: ' + JSON.stringify(list).slice(0, 300));
+    const types = (list.data || []).map((x) => x.type);
+    console.log('Scryfall-Bulk-Typen:', types.join(', '));
+    const bulk = (list.data || []).find((x) => /artwork/.test(x.type)) || (list.data || []).find((x) => x.type === 'oracle_cards');
+    if (!bulk?.download_uri) throw new Error('Scryfall: keine passende Bulk-Datei (' + types.join(', ') + ')');
     const all = await json(bulk.download_uri);
     return all.filter((c) => !c.digital && (c.image_uris?.small || c.card_faces?.[0]?.image_uris?.small))
       .map((c) => ({ id: `${c.set}/${c.collector_number}`, name: c.name, img: c.image_uris?.small || c.card_faces[0].image_uris.small }));
@@ -134,6 +136,14 @@ async function main() {
   const games = args.length ? args : ALL;
   await mkdir(OUT, { recursive: true });
   let budget = MAX_NEW; const index = { updatedAt: new Date().toISOString(), games: {} };
+  // Spiele, die in diesem Lauf nicht dran sind, unverändert übernehmen (der Branch wird komplett ersetzt)
+  try {
+    const prevIdx = await json(PREV + 'index.json');
+    for (const [g, info] of Object.entries(prevIdx.games || {})) {
+      if (games.includes(g)) continue;
+      try { const p = await json(PREV + g + '.json'); await writeFile(join(OUT, g + '.json'), JSON.stringify(p)); index.games[g] = info; } catch {}
+    }
+  } catch {}
   for (const g of games) {
     try { const r = await buildGame(g, Math.max(0, budget)); budget -= r.used; index.games[g] = { count: r.count, total: r.total, region: regionOf(g) }; }
     catch (e) {
