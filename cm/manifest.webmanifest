@@ -1,0 +1,13 @@
+{
+  "name": "Cardmarket-Scanner",
+  "short_name": "CM-Scanner",
+  "description": "Pokémon, Magic, Lorcana und One Piece scannen, Preise von Cardmarket",
+  "id": "./",
+  "scope": "./",
+  "start_url": "./index.html#scan",
+  "display": "standalone",
+  "background_color": "#012b4a",
+  "theme_color": "#012b4a",
+  "lang": "de",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

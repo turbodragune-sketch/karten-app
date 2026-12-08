@@ -1,0 +1,34 @@
+# Preisdaten für die zweite App „Cardmarket-Scanner“ (Ordner cm/): nur Cardmarket,
+# nur Magic, Lorcana und One Piece (Pokémon kommt live über TCGdex).
+# Ergebnis im Branch "cmdaten", immer als einzelner Commit ohne Verlauf.
+name: Cardmarket-Daten aktualisieren
+on:
+  schedule:
+    - cron: "15 22 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: cm-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tests
+        run: node tools/cm-sync.test.mjs && node cm/preis.test.mjs
+      - name: Cardmarket-Dateien laden
+        run: CM_OUT="$RUNNER_TEMP/cmdaten" node tools/cm-sync.mjs
+      - name: In Branch cmdaten veröffentlichen
+        run: |
+          cd "$RUNNER_TEMP/cmdaten"
+          git init -q -b cmdaten
+          git config user.name "preise-bot"
+          git config user.email "preise-bot@users.noreply.github.com"
+          git add -A
+          git commit -qm "Cardmarket $(date -u +%F)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" cmdaten
