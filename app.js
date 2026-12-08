@@ -1,7 +1,7 @@
 // Karten-Scanner – reines ES-Modul, kein Build-Schritt.
 // Erkennung: kostenlos per Texterkennung + freie Datenbanken (Standard),
 // optional Google Gemini (Gratis-Kontingent) oder Claude (kostenpflichtig).
-import { recognizeFree, findCards, searchByName, warmup, preloadIndex, preloadBild, matchImage, cardFromId, GAME_LABELS, SUPPORTED } from './erkennung.js';
+import { recognizeFree, findCards, searchByName, warmup, preloadIndex, preloadBild, bildReady, matchImage, cardFromId, sim, GAME_LABELS, SUPPORTED } from './erkennung.js';
 import { t, setLang, getLang, detectLang, applyI18n, locale, LANGUAGES } from './i18n.js';
 import { Kamera, sample, sharpness, motion } from './kamera.js';
 
@@ -178,7 +178,8 @@ async function recognize(hint) {
       if (ai.erkannt === false) { current.card = { erkannt: false, hinweis: ai.hinweis }; }
       else {
         setStatus(t('rec.db'));
-        const g = String(ai.game || '').toLowerCase();
+        // fest eingestellte Kartenart hat Vorrang: nur dort suchen
+        const g = settings.game && settings.game !== 'auto' && SUPPORTED.includes(settings.game) ? settings.game : String(ai.game || '').toLowerCase();
         const cands = SUPPORTED.includes(g) ? await findCards(aiHints(ai), [g], true) : [];
         current.candidates = cands;
         const best = cands[0];
@@ -586,6 +587,8 @@ function liveTick() {
   if (live.busy) return;
   const stable = now - live.stableSince;
   if (live.needsMotion && now - live.lastOcr < 5000) return; // Karte liegt still und ist erkannt: Akku sparen
+  // Bild zuerst: solange der Bildabgleich die Karte noch finden kann, keine langsame Texterkennung
+  if (!live.card && stable < 1500 && bildReady(settings.game)) return;
   if (stable < 400 && now - live.lastOcr < 2500) { if (!live.card && now - live.lastOcr > 1500) hint(t('live.hold')); return; }
   if (now - live.lastOcr < 650) return;
   const best = live.best; live.best = null;
@@ -627,10 +630,42 @@ async function showFromHash(m, hk) {
   card._hid = hk; card._key = [card.game, card.name, card.setCode, card.number].join('|');
   live.card = card; live.lastKey = card._key;
   // andere Drucke mit gleichem Bild als Auswahl im Datenblatt
-  Promise.all((m.alts || []).slice(0, 4).map((id) => cardFromId(m.game, id, getLang() === 'de' ? 'de' : 'en').catch(() => null))).then((alts) => {
-    if (current?.card === card) { current.candidates = alts.filter(Boolean).map((c) => ({ card: c, score: 0.9 })); if (live.sheet) renderProfile(); }
+  const altsP = Promise.all((m.alts || []).slice(0, 4).map((id) => cardFromId(m.game, id, getLang() === 'de' ? 'de' : 'en').catch(() => null))).then((alts) => {
+    alts = alts.filter(Boolean);
+    if (current?.card === card) { current.candidates = alts.map((c) => ({ card: c, score: 0.9 })); if (live.sheet) renderProfile(); }
+    return alts;
   });
-  await selectCard(card);
+  const sel = selectCard(card);
+  // Gleiches Bild, anderer Druck möglich (Magic-Nachdrucke, Pokémon-Varianten): nur Nummer/Set lesen
+  if (full && (m.game === 'mtg' || (m.alts || []).length)) refineByText(card, m, altsP);
+  await sel;
+}
+
+// Verfeinerung nach dem Bildtreffer: Name steht fest, die Texterkennung liest nur Nummer und Set
+const numOf = (n) => String(n || '').split('/')[0].replace(/^0+(?=\d)/, '');
+async function refineByText(card, m, altsP) {
+  await new Promise((res) => setTimeout(res, 200));
+  if (live.card !== card || !live.cam || live.sheet || live.busy) return;
+  const canvas = live.best?.canvas || (guideRect() && cropFrom(liveUi.video, guideRect()));
+  if (!canvas) return;
+  live.busy = true; live.lastOcr = performance.now();
+  try {
+    const r = await recognizeFree(canvas, { game: m.game, fast: true, sharpen: true, nameHint: m.name });
+    const h = r.hints;
+    if (live.card !== card || !(h.number || h.setCode)) return;
+    const alts = await altsP;
+    const same = (c) => c.game === m.game && Math.max(sim(c.nameEn || c.name, m.name), sim(c.name, card.name)) >= 0.8;
+    const fits = (c) => (!h.number || numOf(c.number) === h.number) && (!h.setCode || String(c.setCode || '').toLowerCase() === h.setCode);
+    if (fits(card)) return; // Bildtreffer war schon der richtige Druck
+    const hit = [...alts, ...r.candidates.map((x) => x.card)].find((c) => same(c) && fits(c));
+    if (!hit || live.card !== card) return;
+    const next = { ...hit, confidence: card.confidence, condition: null, _hid: card._hid };
+    next._key = [next.game, next.name, next.setCode, next.number].join('|');
+    live.card = next; live.lastKey = next._key;
+    current.candidates = [{ card, score: 0.85 }, ...(current.candidates || []).filter((x) => x.card !== hit)];
+    await selectCard(next);
+  } catch (e) { console.warn('Verfeinerung', e); }
+  finally { live.busy = false; }
 }
 
 async function runOcr(canvas, isPhoto) {
