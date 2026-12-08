@@ -493,6 +493,8 @@ export function loadBildIndex(game) {
 }
 export const bildGames = (game) => (game && game !== 'auto' ? [game] : ['pokemon', 'mtg', 'yugioh']);
 export function preloadBild(game) { for (const g of bildGames(game)) loadBildIndex(g).catch(() => {}); }
+// Ist für die eingestellte Kartenart schon ein Bild-Index geladen? (dann zuerst per Bild erkennen, Text nur zur Verfeinerung)
+export const bildReady = (game) => bildGames(game).some((g) => bildIdx[g]?.ix);
 let hcv = null, hctx = null;
 // src: Video/Canvas/Bild, r: Ausschnitt {sx, sy, sw, sh} (Rahmen mit Rand). Nur bereits geladene Indizes werden genutzt.
 export async function matchImage(src, r, game) {
@@ -550,14 +552,17 @@ export async function findCards(hints, games, only) {
 }
 
 // game: fest eingestellte Kartenart oder 'auto'/leer (dann bestimmt die App sie selbst)
-export async function recognizeFree(img, { onProgress, onStep, game, sharpen, fast } = {}) {
+// nameHint: Name aus dem Bildabgleich; dann liest die Texterkennung nur noch Nummer/Set für den genauen Druck
+export async function recognizeFree(img, { onProgress, onStep, game, sharpen, fast, nameHint } = {}) {
   onStep?.(t('step.read'));
   const o = fast ? await ocrFast(img, onProgress, sharpen) : await ocr(img, onProgress, sharpen);
   const fixed = game && game !== 'auto' && LOOKUPS[game] ? game : null;
   const det = fixed ? { game: fixed, ranked: [fixed] } : detectGame(o.text);
   const hints = extractHints(o); hints.fast = !!fast;
+  if (nameHint) hints.names = [nameHint];
   onStep?.(det.game ? t('step.game', { g: GAME_LABELS[det.game] || det.game }) : t('step.search'));
   const has = hints.names.length || hints.ygoCode || hints.codes.length;
+  // feste Kartenart: nur dieses Spiel durchsuchen, alle anderen bleiben unberührt
   const cands = has ? await findCards(hints, det.ranked, !!fixed) : [];
   return { ocrText: o.text, detected: det.game, hints, candidates: cands };
 }
