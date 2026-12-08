@@ -10,7 +10,7 @@ const de = {
   'cm.open': 'Auf Cardmarket ansehen', 'cm.id': 'Cardmarket-Produkt-ID', 'cm.expansion': 'Erweiterung', 'cm.sheet': 'Datenblatt',
   'cm.noPrice': 'Für diese Karte hat Cardmarket gerade keinen Preis. Über den Knopf kannst du direkt auf Cardmarket nachsehen.',
   'cm.modeNote': 'Tiefstpreis = „ab“-Preis, Durchschnitt = Ø Verkaufspreis, Höchstpreis = höchster Cardmarket-Durchschnitt (Trend, 1, 7, 30 Tage).', 'cm.asOf': 'Stand {d}, Preise für Near Mint.',
-  'p.cardList': 'Kartenliste',
+  'p.cardList': 'Kartenliste', 'p.cardDb': 'Kartendatenbank',
   'tab.scan': 'Scannen', 'tab.coll': 'Sammlung', 'tab.settings': 'Einstellungen',
 
   'ob.lang.title': 'Willkommen', 'ob.lang.text': 'Welche Sprache soll die App sprechen?',
@@ -95,7 +95,7 @@ const en = {
   'cm.open': 'View on Cardmarket', 'cm.id': 'Cardmarket product ID', 'cm.expansion': 'Expansion', 'cm.sheet': 'Data sheet',
   'cm.noPrice': 'Cardmarket has no price for this card right now. Use the button to check Cardmarket directly.',
   'cm.modeNote': 'Lowest = "from" price, Average = avg. sell price, Highest = highest Cardmarket average (trend, 1, 7, 30 days).', 'cm.asOf': 'As of {d}, prices for Near Mint.',
-  'p.cardList': 'Card list',
+  'p.cardList': 'Card list', 'p.cardDb': 'Card database',
   'tab.scan': 'Scan', 'tab.coll': 'Collection', 'tab.settings': 'Settings',
 
   'ob.lang.title': 'Welcome', 'ob.lang.text': 'Which language should the app use?',

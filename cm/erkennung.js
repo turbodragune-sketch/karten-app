@@ -539,9 +539,29 @@ export async function matchImage(src, r, game) {
   return best;
 }
 // Vollständige Kartendaten zu einem Bildtreffer
+/* ---------------- Gemeinsame Kartendatenbank (Branch kartendaten, tools/karten-db.mjs) ---------------- */
+const KDB = 'https://raw.githubusercontent.com/turbodragune-sketch/karten-app/kartendaten/';
+const safeSet = (x) => String(x || 'x').toLowerCase().replace(/[^a-z0-9._-]+/g, '_').slice(0, 60) || 'x';
+// Karte direkt aus der Datenbank: eine kleine Datei je Set, einen Tag im Gerät zwischengespeichert
+export async function kdbCard(game, id) {
+  const set = game === 'mtg' ? id.split('/')[0] : game === 'pokemon' ? id.slice(0, id.lastIndexOf('-')) : null;
+  if (!set) return null;
+  const d = await cachedJson(`${KDB}${game}/${safeSet(set)}.json`, 20000, 864e5);
+  const c = d?.cards?.[id]; if (!c) return null;
+  return {
+    game, gameLabel: GAME_LABELS[game], name: (game === 'pokemon' && c.nd) || c.n, nameEn: c.n, setName: d.set?.name, setCode: set, number: c.num,
+    year: d.set?.year || null, rarity: c.r || null, kuenstler: c.a || null, language: null, foil: false, variante: c.v || null,
+    image: c.img || null, cmId: c.cm || null, sourceDb: t('p.cardDb'),
+  };
+}
+
 export async function cardFromId(game, id, lang = 'de') {
-  if (game === 'pokemon' || game === 'pokemonjp') return (await fromTcgdex(lang, { id })) || (await fromTcgdex('en', { id }));
+  // Pokémon: TCGdex liefert die Cardmarket-Preise mit, daher zuerst dort; Datenbank als Ersatz
+  if (game === 'pokemon' || game === 'pokemonjp') return (await fromTcgdex(lang, { id })) || (await fromTcgdex('en', { id })) || (await kdbCard('pokemon', id).catch(() => null));
   if (game === 'mtg') {
+    // Magic: alles Nötige (inkl. Cardmarket-ID) steht in der Datenbank -> keine Abfrage bei Scryfall
+    const db = await kdbCard('mtg', id).catch(() => null);
+    if (db) return db;
     const [set, num] = id.split('/');
     const c = (lang !== 'en' && (await getJson(`https://api.scryfall.com/cards/${encodeURIComponent(set)}/${encodeURIComponent(num)}/${lang}`))) || (await getJson(`https://api.scryfall.com/cards/${encodeURIComponent(set)}/${encodeURIComponent(num)}`));
     return c?.object === 'card' ? fromScryfall(c) : null;
