@@ -27,7 +27,8 @@ const DATA_GAMES = ['onepiece', 'lorcana', 'digimon', 'fab', 'swu', 'dbsfw', 'we
 const ALL = ['pokemon', 'mtg', 'yugioh', ...DATA_GAMES];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function json(url) { const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' } }); if (!r.ok) throw new Error(`${r.status} ${url}`); return r.json(); }
+async function json(url) { for (let i = 0; i < 3; i++) { try { return await json1(url); } catch (e) { if (i === 2 || !/^(429|5\d\d) /.test(e.message)) throw e; await sleep(5000 * (i + 1)); } } }
+async function json1(url) { const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' } }); if (!r.ok) throw new Error(`${r.status} ${url}`); return r.json(); }
 async function bytes(url) {
   for (let i = 0; i < 3; i++) {
     try { const r = await fetch(url, { headers: { 'User-Agent': UA } }); if (r.status === 404) return null; if (!r.ok) throw new Error(r.status); return Buffer.from(await r.arrayBuffer()); }
@@ -51,9 +52,13 @@ const SOURCES = {
     const list = await json('https://api.scryfall.com/bulk-data');
     const types = (list.data || []).map((x) => x.type);
     console.log('Scryfall-Bulk-Typen:', types.join(', '));
-    const bulk = (list.data || []).find((x) => /artwork/.test(x.type)) || (list.data || []).find((x) => x.type === 'oracle_cards');
-    if (!bulk?.download_uri) throw new Error('Scryfall: keine passende Bulk-Datei (' + types.join(', ') + ')');
-    const all = await json(bulk.download_uri);
+    const bulk = (list.data || []).find((x) => x.type === 'unique_artwork') || (list.data || []).find((x) => x.type === 'oracle_cards');
+    if (!bulk) throw new Error('Scryfall: keine passende Bulk-Datei (' + types.join(', ') + ')');
+    // Feldname der Download-Adresse kann sich ändern: alle bekannten probieren, sonst Detailseite laden
+    let url = bulk.download_uri || bulk.download_url;
+    if (!url && bulk.uri) { const det = await json(bulk.uri); url = det.download_uri || det.download_url; }
+    if (!url) throw new Error('Scryfall: keine Download-Adresse in ' + JSON.stringify(bulk).slice(0, 400));
+    const all = await json(url);
     return all.filter((c) => !c.digital && (c.image_uris?.small || c.card_faces?.[0]?.image_uris?.small))
       .map((c) => ({ id: `${c.set}/${c.collector_number}`, name: c.name, img: c.image_uris?.small || c.card_faces[0].image_uris.small }));
   },
