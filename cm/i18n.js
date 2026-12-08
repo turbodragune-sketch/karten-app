@@ -27,7 +27,7 @@ const de = {
   'scan.sub': 'Live-Scan starten und die Karte vor die Kamera halten. Die App erkennt Pokémon, Magic, Lorcana und One Piece und zeigt den Cardmarket-Preis, kostenlos.',
   'scan.placeholder': 'Karte flach hinlegen, gut ausleuchten, ohne Spiegelung',
   'scan.live': 'Live-Scan starten', 'scan.photo': 'Foto', 'scan.file': 'Bild wählen',
-  'scan.gameNow': 'Kartenart: {g}',
+  'scan.gameNow': 'Kartenart: {g}', 'scan.autoLocked': '{g} (automatisch)',
 
   'live.hint': 'Karte in den Rahmen halten', 'live.reading': 'Lese …', 'live.found': 'Erkannt', 'live.searching': 'Suche Karte …',
   'live.close': 'Scan beenden', 'live.torch': 'Licht', 'live.shutter': 'Foto aufnehmen und genau lesen',
@@ -112,7 +112,7 @@ const en = {
   'scan.sub': 'Start the live scan and hold the card in front of the camera. The app recognizes Pokémon, Magic, Lorcana and One Piece and shows the Cardmarket price, for free.',
   'scan.placeholder': 'Lay the card flat, light it well, avoid glare',
   'scan.live': 'Start live scan', 'scan.photo': 'Photo', 'scan.file': 'Choose image',
-  'scan.gameNow': 'Card game: {g}',
+  'scan.gameNow': 'Card game: {g}', 'scan.autoLocked': '{g} (auto)',
 
   'live.hint': 'Hold the card inside the frame', 'live.reading': 'Reading …', 'live.found': 'Recognized', 'live.searching': 'Looking for card …',
   'live.close': 'End scan', 'live.torch': 'Light', 'live.shutter': 'Take a photo and read it precisely',
