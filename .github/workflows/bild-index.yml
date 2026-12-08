@@ -1,6 +1,6 @@
 # Baut täglich die Bild-Fingerabdrücke aller Karten (tools/bild-index.mjs) für den schnellen Scan
 # und legt sie in den Branch "bilddaten" (ein Commit ohne Verlauf). Läuft inkrementell: pro Lauf
-# höchstens MAX_NEW neue Kartenbilder, bis alles erfasst ist.
+# höchstens MAX_NEW neue Kartenbilder (Standard: alle).
 name: Bild-Index aktualisieren
 on:
   schedule:
@@ -28,7 +28,7 @@ jobs:
       - name: sharp installieren
         run: npm i --no-save sharp
       - name: Fingerabdrücke berechnen
-        run: BILD_OUT="$RUNNER_TEMP/bilddaten" MAX_NEW=15000 node tools/bild-index.mjs ${{ github.event.inputs.spiele }}
+        run: BILD_OUT="$RUNNER_TEMP/bilddaten" MAX_NEW=300000 node tools/bild-index.mjs ${{ github.event.inputs.spiele }}
       - name: In Branch bilddaten veröffentlichen
         run: |
           cd "$RUNNER_TEMP/bilddaten"
@@ -40,4 +40,4 @@ jobs:
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" bilddaten
       - name: Selbsttest (Treffsicherheit mit verfremdeten Bildern)
         continue-on-error: true
-        run: BILD_OUT="$RUNNER_TEMP/bilddaten" BILD_PREV="file" node tools/bild-index.mjs --selftest pokemon mtg yugioh onepiece
+        run: BILD_OUT="$RUNNER_TEMP/bilddaten" BILD_PREV="file" node tools/bild-index.mjs --selftest pokemon mtg yugioh onepiece lorcana

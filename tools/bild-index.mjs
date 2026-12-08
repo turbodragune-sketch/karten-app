@@ -19,7 +19,9 @@ import { W, H, WORDS, toGray, hashGray, regionOf, encodeHashes, decodeIndex, mat
 const OUT = process.env.BILD_OUT || join(dirname(fileURLToPath(import.meta.url)), '..', 'data', 'bilder');
 const PREV = process.env.BILD_PREV || 'https://raw.githubusercontent.com/turbodragune-sketch/karten-app/bilddaten/';
 const PRICES = 'https://raw.githubusercontent.com/turbodragune-sketch/karten-app/preisdaten/';
-const MAX_NEW = Number(process.env.MAX_NEW || 12000);
+const MAX_NEW = Number(process.env.MAX_NEW || 300000);
+// gleichzeitige Downloads je Quelle (YGOPRODeck erlaubt max. 20 Anfragen/s)
+const CONC = { yugioh: 6 };
 const UA = 'KartenApp-BildIndex/0.1';
 const DATA_GAMES = ['onepiece', 'lorcana', 'digimon', 'fab', 'swu', 'dbsfw', 'weiss', 'riftbound', 'gundam', 'unionarena', 'vanguard'];
 const ALL = ['pokemon', 'mtg', 'yugioh', ...DATA_GAMES];
@@ -45,7 +47,7 @@ const SOURCES = {
     return list.filter((c) => c.image).map((c) => ({ id: c.id, name: c.name, img: c.image + '/low.jpg' }));
   },
   async mtg() {
-    const bulk = await json('https://api.scryfall.com/bulk-data/unique-artwork');
+    const bulk = await json('https://api.scryfall.com/bulk-data/unique_artwork');
     const all = await json(bulk.download_uri);
     return all.filter((c) => !c.digital && (c.image_uris?.small || c.card_faces?.[0]?.image_uris?.small))
       .map((c) => ({ id: `${c.set}/${c.collector_number}`, name: c.name, img: c.image_uris?.small || c.card_faces[0].image_uris.small }));
@@ -74,7 +76,9 @@ async function buildGame(game, budget) {
   if (prev && JSON.stringify(prev.region) === JSON.stringify(region)) prev.ids.forEach((id, i) => old.set(id, prev.hashes.slice(i * WORDS, (i + 1) * WORDS)));
   const todo = cards.filter((c) => !old.has(c.id)).slice(0, budget);
   const fresh = new Map(); let fail = 0;
-  await pool(todo, 16, async (c) => {
+  const conc = CONC[game] || 24;
+  await pool(todo, conc, async (c) => {
+    if (conc < 10) await sleep(300);
     const b = await bytes(c.img); if (!b) { fail++; return; }
     try { fresh.set(c.id, hashGray(await grayOf(b), region)); } catch { fail++; }
   });
