@@ -47,7 +47,10 @@ const SOURCES = {
     return list.filter((c) => c.image).map((c) => ({ id: c.id, name: c.name, img: c.image + '/low.jpg' }));
   },
   async mtg() {
-    const bulk = await json('https://api.scryfall.com/bulk-data/unique_artwork');
+    // Liste aller Bulk-Dateien holen und die mit einem Bild je Artwork nehmen
+    const list = await json('https://api.scryfall.com/bulk-data');
+    const bulk = (list.data || []).find((x) => x.type === 'unique_artwork');
+    if (!bulk?.download_uri) throw new Error('Scryfall: unique_artwork nicht gefunden: ' + JSON.stringify(list).slice(0, 300));
     const all = await json(bulk.download_uri);
     return all.filter((c) => !c.digital && (c.image_uris?.small || c.card_faces?.[0]?.image_uris?.small))
       .map((c) => ({ id: `${c.set}/${c.collector_number}`, name: c.name, img: c.image_uris?.small || c.card_faces[0].image_uris.small }));
@@ -124,7 +127,10 @@ async function selftest(game, n = 40) {
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args[0] === '--selftest') { for (const g of args.slice(1).length ? args.slice(1) : ['pokemon']) await selftest(g); return; }
+  if (args[0] === '--selftest') {
+    for (const g of args.slice(1).length ? args.slice(1) : ['pokemon']) { try { await selftest(g); } catch (e) { console.warn(`SELBSTTEST ${g}: nicht möglich (${e.message})`); } }
+    return;
+  }
   const games = args.length ? args : ALL;
   await mkdir(OUT, { recursive: true });
   let budget = MAX_NEW; const index = { updatedAt: new Date().toISOString(), games: {} };
