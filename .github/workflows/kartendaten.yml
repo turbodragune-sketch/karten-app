@@ -1,0 +1,40 @@
+# Gemeinsame Kartendatenbank für beide Apps (tools/karten-db.mjs): je Spiel alle Karten mit Name (en/de),
+# Set, Nummer, Seltenheit, Bild und Cardmarket-ID, Schlüssel wie im Bild-Index. Branch "kartendaten",
+# immer als einzelner Commit ohne Verlauf.
+name: Kartendatenbank aktualisieren
+on:
+  schedule:
+    - cron: "45 23 * * *"
+  workflow_dispatch:
+    inputs:
+      spiele:
+        description: "Nur diese Spiele (leer = alle)"
+        required: false
+        default: ""
+permissions:
+  contents: write
+concurrency:
+  group: kartendaten
+  cancel-in-progress: false
+jobs:
+  db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tests
+        run: node tools/karten-db.test.mjs
+      - name: Datenbank bauen
+        run: KDB_OUT="$RUNNER_TEMP/kartendaten" node tools/karten-db.mjs ${{ github.event.inputs.spiele }}
+      - name: In Branch kartendaten veröffentlichen
+        run: |
+          cd "$RUNNER_TEMP/kartendaten"
+          git init -q -b kartendaten
+          git config user.name "kartendaten-bot"
+          git config user.email "kartendaten-bot@users.noreply.github.com"
+          git add -A
+          git commit -qm "Kartendatenbank $(date -u +%F)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" kartendaten
