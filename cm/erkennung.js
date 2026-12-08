@@ -488,14 +488,33 @@ async function lookupPriceData(h, game) {
 /* ---------------- Bildabgleich (wie die großen Scanner-Apps) ---------------- */
 const BILD_BASE = 'https://raw.githubusercontent.com/turbodragune-sketch/karten-app/bilddaten/';
 const bildIdx = {};
+// Web Worker für die grobe Bildsuche (fällt auf das Rechnen im Vordergrund zurück, falls nicht verfügbar)
+let worker = null, wSeq = 0; const wWait = new Map(); const wGames = new Set();
+function getWorker3() {
+  if (worker === null) {
+    try {
+      worker = new Worker(new URL('./bildsuche.worker.js', import.meta.url), { type: 'module' });
+      worker.onmessage = (e) => { const f = wWait.get(e.data.id); if (f) { wWait.delete(e.data.id); f(e.data.top); } };
+      worker.onerror = () => { worker = false; wWait.forEach((f) => f(null)); wWait.clear(); };
+    } catch { worker = false; }
+  }
+  return worker || null;
+}
+function workerSend(game, ix) { const w = getWorker3(); if (w && !wGames.has(game)) { w.postMessage({ type: 'load', game, hashes: ix.hashes.slice() }); wGames.add(game); } }
+function workerSearch(game) {
+  const w = getWorker3(); if (!w || !wGames.has(game)) return null;
+  return (qs, k) => new Promise((res, rej) => { const id = ++wSeq; wWait.set(id, (top) => (top ? res(top) : rej(new Error('kein Index')))); w.postMessage({ type: 'search', game, id, qs, k }); setTimeout(() => { if (wWait.delete(id)) rej(new Error('Zeit')); }, 4000); });
+}
 export function loadBildIndex(game) {
   if (!bildIdx[game]) {
-    bildIdx[game] = { p: cachedJson(BILD_BASE + game + '.json', 90000, 864e5).then((j) => { if (!j?.ids?.length) throw new Error('leer'); const ix = decodeIndex(j); bildIdx[game].ix = ix; return ix; }) };
+    bildIdx[game] = { p: cachedJson(BILD_BASE + game + '.json', 90000, 864e5).then((j) => { if (!j?.ids?.length) throw new Error('leer'); const ix = decodeIndex(j); bildIdx[game].ix = ix; workerSend(game, ix); return ix; }) };
     bildIdx[game].p.catch(() => { setTimeout(() => delete bildIdx[game], 60000); });
   }
   return bildIdx[game].p;
 }
 export const bildGames = (game) => (game && game !== 'auto' ? [game] : GAMES4);
+// Bild-Index für diese Kartenart schon geladen? Dann kommt die Erkennung über das Bild, nicht über den Text
+export const bildReady = (game) => bildGames(game).some((g) => bildIdx[g]?.ix);
 export function preloadBild(game) { for (const g of bildGames(game)) loadBildIndex(g).catch(() => {}); }
 let hcv = null, hctx = null;
 // src: Video/Canvas/Bild, r: Ausschnitt {sx, sy, sw, sh} (Rahmen mit Rand). Nur bereits geladene Indizes werden genutzt.
@@ -507,7 +526,7 @@ export async function matchImage(src, r, game) {
   const res = [];
   for (const g of bildGames(game)) {
     const ix = bildIdx[g]?.ix; if (!ix) { loadBildIndex(g).catch(() => {}); continue; }
-    const top = await matchCrop(ix, getGray, r.sw, r.sh, ix.region || regionOf(g));
+    const top = await matchCrop(ix, getGray, r.sw, r.sh, ix.region || regionOf(g), workerSearch(g));
     const b = top[0]; if (!b) continue;
     const name = ix.names[ix.ni[b.i]];
     const other = top.find((x) => ix.names[ix.ni[x.i]] !== name);
