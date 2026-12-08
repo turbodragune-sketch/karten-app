@@ -501,7 +501,9 @@ let hcv = null, hctx = null;
 // src: Video/Canvas/Bild, r: Ausschnitt {sx, sy, sw, sh} (Rahmen mit Rand). Nur bereits geladene Indizes werden genutzt.
 export async function matchImage(src, r, game) {
   if (!hcv) { hcv = document.createElement('canvas'); hcv.width = W; hcv.height = H; hctx = hcv.getContext('2d', { willReadFrequently: true }); hctx.imageSmoothingQuality = 'high'; }
-  const getGray = ([x, y, w, h]) => { hctx.drawImage(src, r.sx + x, r.sy + y, w, h, 0, 0, W, H); return toGray(hctx.getImageData(0, 0, W, H).data, 4); };
+  // Graubilder je Ausschnitt nur einmal berechnen, auch wenn mehrere Spiele durchsucht werden (spart Rechenzeit am Handy)
+  const grayMemo = new Map();
+  const getGray = (b) => { const k = b.map((v) => Math.round(v)).join(','); let g = grayMemo.get(k); if (!g) { const [x, y, w, h] = b; hctx.drawImage(src, r.sx + x, r.sy + y, w, h, 0, 0, W, H); g = toGray(hctx.getImageData(0, 0, W, H).data, 4); grayMemo.set(k, g); } return g; };
   const res = [];
   for (const g of bildGames(game)) {
     const ix = bildIdx[g]?.ix; if (!ix) { loadBildIndex(g).catch(() => {}); continue; }
