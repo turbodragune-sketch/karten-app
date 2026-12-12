@@ -1,0 +1,277 @@
+{
+ "updatedAt": "2026-12-12T11:18:49.883Z",
+ "games": {
+  "lorcana": {
+   "label": "Disney Lorcana",
+   "file": "lorcana.json",
+   "counts": {
+    "cardmarket": 3688,
+    "tcgplayer": 3800
+   }
+  },
+  "onepiece": {
+   "label": "One Piece Card Game",
+   "file": "onepiece.json",
+   "counts": {
+    "cardmarket": 13074,
+    "tcgplayer": 7352
+   }
+  },
+  "riftbound": {
+   "label": "Riftbound",
+   "file": "riftbound.json",
+   "counts": {
+    "cardmarket": 1848,
+    "tcgplayer": 1763
+   }
+  },
+  "fab": {
+   "label": "Flesh and Blood",
+   "file": "fab.json",
+   "counts": {
+    "cardmarket": 18567,
+    "tcgplayer": 10588
+   }
+  },
+  "digimon": {
+   "label": "Digimon Card Game",
+   "file": "digimon.json",
+   "counts": {
+    "cardmarket": 9697,
+    "tcgplayer": 9513
+   }
+  },
+  "swu": {
+   "label": "Star Wars Unlimited",
+   "file": "swu.json",
+   "counts": {
+    "cardmarket": 9481,
+    "tcgplayer": 9540
+   }
+  },
+  "dbsfw": {
+   "label": "Dragon Ball Super Fusion World",
+   "file": "dbsfw.json",
+   "counts": {
+    "cardmarket": 0,
+    "tcgplayer": 4342
+   }
+  },
+  "dbs": {
+   "label": "Dragon Ball Super CCG",
+   "file": "dbs.json",
+   "counts": {
+    "cardmarket": 13462,
+    "tcgplayer": 11706
+   }
+  },
+  "vanguard": {
+   "label": "Cardfight!! Vanguard",
+   "file": "vanguard.json",
+   "counts": {
+    "cardmarket": 28244,
+    "tcgplayer": 27077
+   }
+  },
+  "weiss": {
+   "label": "Weiß Schwarz",
+   "file": "weiss.json",
+   "counts": {
+    "cardmarket": 26569,
+    "tcgplayer": 30178
+   }
+  },
+  "fow": {
+   "label": "Force of Will",
+   "file": "fow.json",
+   "counts": {
+    "cardmarket": 8401,
+    "tcgplayer": 13208
+   }
+  },
+  "gundam": {
+   "label": "Gundam Card Game",
+   "file": "gundam.json",
+   "counts": {
+    "cardmarket": 2182,
+    "tcgplayer": 2194
+   }
+  },
+  "unionarena": {
+   "label": "Union Arena",
+   "file": "unionarena.json",
+   "counts": {
+    "cardmarket": 0,
+    "tcgplayer": 7391
+   }
+  },
+  "sorcery": {
+   "label": "Sorcery: Contested Realm",
+   "file": "sorcery.json",
+   "counts": {
+    "cardmarket": 1581,
+    "tcgplayer": 3252
+   }
+  },
+  "grandarchive": {
+   "label": "Grand Archive",
+   "file": "grandarchive.json",
+   "counts": {
+    "cardmarket": 0,
+    "tcgplayer": 5291
+   }
+  },
+  "shadowverse": {
+   "label": "Shadowverse Evolve",
+   "file": "shadowverse.json",
+   "counts": {
+    "cardmarket": 0,
+    "tcgplayer": 7664
+   }
+  },
+  "metazoo": {
+   "label": "MetaZoo",
+   "file": "metazoo.json",
+   "counts": {
+    "cardmarket": 0,
+    "tcgplayer": 2696
+   }
+  },
+  "pokemonjp": {
+   "label": "Pokémon (Japan)",
+   "file": "pokemonjp.json",
+   "counts": {
+    "cardmarket": 0,
+    "tcgplayer": 26567
+   }
+  },
+  "fftcg": {
+   "label": "Final Fantasy TCG",
+   "file": "fftcg.json",
+   "counts": {
+    "cardmarket": 5496,
+    "tcgplayer": 5783
+   }
+  },
+  "cyberpunk": {
+   "label": "Cyberpunk TCG",
+   "file": "cyberpunk.json",
+   "counts": {
+    "cardmarket": 564,
+    "tcgplayer": 501
+   }
+  },
+  "battlespirits": {
+   "label": "Battle Spirits Saga",
+   "file": "battlespirits.json",
+   "counts": {
+    "cardmarket": 1777,
+    "tcgplayer": 1586
+   }
+  },
+  "swdestiny": {
+   "label": "Star Wars Destiny",
+   "file": "swdestiny.json",
+   "counts": {
+    "cardmarket": 1723,
+    "tcgplayer": 1795
+   }
+  },
+  "wow": {
+   "label": "World of Warcraft TCG",
+   "file": "wow.json",
+   "counts": {
+    "cardmarket": 7553,
+    "tcgplayer": 4454
+   }
+  },
+  "mlp": {
+   "label": "My Little Pony CCG",
+   "file": "mlp.json",
+   "counts": {
+    "cardmarket": 2093,
+    "tcgplayer": 22
+   }
+  },
+  "dragoborne": {
+   "label": "Dragoborne",
+   "file": "dragoborne.json",
+   "counts": {
+    "cardmarket": 687,
+    "tcgplayer": 380
+   }
+  },
+  "spoils": {
+   "label": "The Spoils",
+   "file": "spoils.json",
+   "counts": {
+    "cardmarket": 2160,
+    "tcgplayer": 0
+   }
+  },
+  "hololive": {
+   "label": "hololive OFFICIAL CARD GAME",
+   "file": "hololive.json",
+   "counts": {
+    "cardmarket": 0,
+    "tcgplayer": 2246
+   }
+  },
+  "naruto": {
+   "label": "Naruto Card Game",
+   "file": "naruto.json",
+   "counts": {
+    "cardmarket": 0,
+    "tcgplayer": 3
+   }
+  },
+  "godzilla": {
+   "label": "Godzilla Card Game",
+   "file": "godzilla.json",
+   "counts": {
+    "cardmarket": 0,
+    "tcgplayer": 899
+   }
+  },
+  "cookierun": {
+   "label": "CookieRun Braverse",
+   "file": "cookierun.json",
+   "counts": {
+    "cardmarket": 0,
+    "tcgplayer": 2191
+   }
+  },
+  "palworld": {
+   "label": "Palworld Card Game",
+   "file": "palworld.json",
+   "counts": {
+    "cardmarket": 0,
+    "tcgplayer": 529
+   }
+  },
+  "elestrals": {
+   "label": "Elestrals",
+   "file": "elestrals.json",
+   "counts": {
+    "cardmarket": 0,
+    "tcgplayer": 2945
+   }
+  },
+  "alphaclash": {
+   "label": "Alpha Clash",
+   "file": "alphaclash.json",
+   "counts": {
+    "cardmarket": 0,
+    "tcgplayer": 1899
+   }
+  },
+  "wixoss": {
+   "label": "WIXOSS",
+   "file": "wixoss.json",
+   "counts": {
+    "cardmarket": 0,
+    "tcgplayer": 4148
+   }
+  }
+ }
+}
