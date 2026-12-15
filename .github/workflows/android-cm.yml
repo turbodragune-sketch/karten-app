@@ -27,7 +27,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
+      - name: Android-SDK (auf dem Runner vorinstalliert) – Lizenzen bestätigen
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: Tests der Web-App
         working-directory: .
         run: node cm/preis.test.mjs

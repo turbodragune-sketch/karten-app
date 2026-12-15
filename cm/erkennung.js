@@ -571,7 +571,8 @@ export async function matchImage(src, r, game) {
     const b = top[0]; if (!b) continue;
     const name = ix.names[ix.ni[b.i]];
     const other = top.find((x) => ix.names[ix.ni[x.i]] !== name);
-    res.push({ game: g, id: ix.ids[b.i], name, d: b.d, gap: other ? other.d - b.d : 64, alts: top.filter((x) => x.i !== b.i && ix.names[ix.ni[x.i]] === name).slice(0, 6).map((x) => ix.ids[x.i]) });
+    res.push({ game: g, id: ix.ids[b.i], name, d: b.d, gap: other ? other.d - b.d : 64, alts: top.filter((x) => x.i !== b.i && ix.names[ix.ni[x.i]] === name).slice(0, 6).map((x) => ix.ids[x.i]),
+      cands: top.slice(0, 10).map((x) => ({ id: ix.ids[x.i], name: ix.names[ix.ni[x.i]], d: x.d })) }); // für Text + Bild
   }
   if (!res.length) return null;
   res.sort((a, b) => a.d - b.d);
@@ -599,6 +600,20 @@ function kdbNameIndex(game) {
   return kdbNames[game];
 }
 export function preloadKdb(game) { for (const g of (game && game !== 'auto' ? [game] : ['mtg'])) if (['mtg', 'pokemon', 'lorcana'].includes(g)) kdbNameIndex(g).catch(() => {}); }
+// Alle Karten-IDs, deren Name (deutsch oder englisch) zu einem gelesenen Namen passt – für Text + Bild
+export async function idsForNames(game, names) {
+  if (!['mtg', 'pokemon', 'lorcana', 'onepiece'].includes(game)) return null;
+  const ix = await kdbNameIndex(game).catch(() => null); if (!ix) return null;
+  const hits = new Map();
+  for (const n of names) {
+    const k = norm(n); if (!k || k.length < 3) continue;
+    if (ix.by.has(k)) { hits.set(k, 1); continue; }
+    for (const key of ix.keys) { if (Math.abs(key.length - k.length) > 4) continue; const sc = sim(k, key); if (sc >= 0.8 && sc > (hits.get(key) || 0)) hits.set(key, sc); }
+  }
+  const out = new Map();
+  for (const [key, sc] of [...hits.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)) for (const id of ix.by.get(key)) if (!out.has(id)) out.set(id, sc);
+  return out;
+}
 // Ersatzsuche ohne Netzabfragen: gelesene Namen gegen die Namensliste, Nummer/Set grenzen den Druck ein
 export async function lookupKdb(h, game) {
   const ix = await kdbNameIndex(game).catch(() => null);
