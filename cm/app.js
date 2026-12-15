@@ -2,7 +2,7 @@
 // Preise ausschließlich von Cardmarket, Datenblatt mit den Cardmarket-Werten. Reines ES-Modul, kein Build-Schritt.
 // Erkennung: kostenlos per Texterkennung + freie Datenbanken (Standard),
 // optional Google Gemini (Gratis-Kontingent) oder Claude (kostenpflichtig).
-import { recognizeFree, findCards, searchByName, warmup, preloadIndex, preloadBild, preloadKdb, bildReady, matchImage, cardFromId, GAME_LABELS, SUPPORTED } from './erkennung.js';
+import { recognizeFree, findCards, searchByName, warmup, preloadIndex, preloadBild, preloadKdb, bildReady, isNative, matchImage, cardFromId, GAME_LABELS, SUPPORTED } from './erkennung.js';
 import { t, setLang, getLang, detectLang, applyI18n, locale, LANGUAGES } from './i18n.js';
 import { Kamera, sample, sharpness, motion } from './kamera.js';
 
@@ -625,7 +625,8 @@ function liveTick() {
   if (live.busy) return;
   // Bild zuerst: Solange der Bild-Index geladen ist, bekommt der Bildabgleich 2,5 s Vorsprung.
   // Die langsame Texterkennung läuft nur, wenn das Bild nichts Sicheres findet.
-  if (bildReady(scanGame()) && !live.card && now - live.searchSince < 2500) return;
+  // In der Android-App liest Googles Texterkennung in Sekundenbruchteilen: Text und Bild laufen dann gleichzeitig
+  if (!isNative() && bildReady(scanGame()) && !live.card && now - live.searchSince < 2500) return;
   const stable = now - live.stableSince;
   if (live.needsMotion && now - live.lastOcr < 5000) return; // Karte liegt still und ist erkannt: Akku sparen
   if (stable < 400 && now - live.lastOcr < 2500) { if (!live.card && now - live.lastOcr > 1500) hint(t('live.hold')); return; }
@@ -782,4 +783,4 @@ if (!settings.onboarded) openOnboarding();
 if (settings.engine === 'free') setTimeout(() => { warmup(); preloadIndex(settings.game); preloadBild(settings.game); preloadKdb(settings.game); }, 1500);
 // Testhilfe: ?debug blendet eine Karte im Live-Scan ein, ohne Texterkennung
 if (/[?&]debug\b/.test(location.search)) window.kartenDebug = { async show(card, ms = 0) { const n = performance.now(); live.card = card; current = { t: ms ? { start: n - ms, method: 'bild', found: n } : null, card, prices: null, image: '', thumb: '', candidates: [] }; await selectCard(card); }, lookupKdb: (h, g) => import('./erkennung.js').then((m) => m.lookupKdb(h, g)) };
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:' && !isNative()) navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
