@@ -2,7 +2,7 @@
 // Preise ausschließlich von Cardmarket, Datenblatt mit den Cardmarket-Werten. Reines ES-Modul, kein Build-Schritt.
 // Erkennung: kostenlos per Texterkennung + freie Datenbanken (Standard),
 // optional Google Gemini (Gratis-Kontingent) oder Claude (kostenpflichtig).
-import { recognizeFree, findCards, searchByName, warmup, preloadIndex, preloadBild, preloadKdb, bildReady, isNative, matchImage, cardFromId, GAME_LABELS, SUPPORTED } from './erkennung.js';
+import { recognizeFree, findCards, searchByName, warmup, preloadIndex, preloadBild, preloadKdb, idsForNames, bildReady, isNative, matchImage, cardFromId, sim, GAME_LABELS, SUPPORTED } from './erkennung.js';
 import { t, setLang, getLang, detectLang, applyI18n, locale, LANGUAGES } from './i18n.js';
 import { Kamera, sample, sharpness, motion } from './kamera.js';
 
@@ -626,7 +626,8 @@ function liveTick() {
   // Bild zuerst: Solange der Bild-Index geladen ist, bekommt der Bildabgleich 2,5 s Vorsprung.
   // Die langsame Texterkennung läuft nur, wenn das Bild nichts Sicheres findet.
   // In der Android-App liest Googles Texterkennung in Sekundenbruchteilen: Text und Bild laufen dann gleichzeitig
-  if (!isNative() && bildReady(scanGame()) && !live.card && now - live.searchSince < 2500) return;
+  // (gilt für jede neue Karte, nicht nur die erste: needsMotion = aktuelle Karte schon erkannt)
+  if (!isNative() && bildReady(scanGame()) && !live.needsMotion && now - live.searchSince < 2500) return;
   const stable = now - live.stableSince;
   if (live.needsMotion && now - live.lastOcr < 5000) return; // Karte liegt still und ist erkannt: Akku sparen
   if (stable < 400 && now - live.lastOcr < 2500) { if (!live.card && now - live.lastOcr > 1500) hint(t('live.hold')); return; }
@@ -644,6 +645,7 @@ async function hashStep(r) {
   try {
     const m = await matchImage(liveUi.video, r, scanGame());
     if (!m || !live.cam || live.sheet) return;
+    live.lastM = m; live.lastMAt = performance.now(); // für Text + Bild
     const ok = m.d <= HASH_OK.d && m.gap >= HASH_OK.gap;
     const sure = m.d <= HASH_SURE.d && m.gap >= HASH_SURE.gap;
     const hk = m.game + '|' + m.id;
@@ -654,7 +656,7 @@ async function hashStep(r) {
   } catch (e) { console.warn('Bildabgleich', e); }
   finally { live.hashBusy = false; }
 }
-async function showFromHash(m, hk) {
+async function showFromHash(m, hk, method = 'bild') {
   navigator.vibrate?.(25);
   live.okAt = Date.now(); live.needsMotion = true; live.fails = 0; live.refine = null;
   liveUi.guide.classList.add('ok'); hint('');
@@ -662,7 +664,7 @@ async function showFromHash(m, hk) {
   const quickCard = { game: m.game, gameLabel: GAME_LABELS[m.game], name: m.name, _hid: hk, _key: hk };
   live.card = quickCard;
   const r = guideRect(); const shot = r ? cropFrom(liveUi.video, r, 700) : null;
-  current = { t: { start: live.searchSince, method: 'bild', found: performance.now() }, card: quickCard, prices: null, loadingPrices: true, image: shot ? shot.toDataURL('image/jpeg', 0.85) : '', thumb: shot ? toJpeg(shot, 360, 0.75) : '', candidates: [] };
+  current = { t: { start: live.searchSince, method, found: performance.now() }, card: quickCard, prices: null, loadingPrices: true, image: shot ? shot.toDataURL('image/jpeg', 0.85) : '', thumb: shot ? toJpeg(shot, 360, 0.75) : '', candidates: [] };
   renderPriceTag();
   const full = await cardFromId(m.game, m.id, getLang() === 'de' ? 'de' : 'en').catch(() => null);
   if (live.card !== quickCard) return;
@@ -681,6 +683,7 @@ async function runOcr(canvas, isPhoto) {
   try {
     const r = await recognizeFree(canvas, { game: scanGame(), sharpen: !isPhoto, fast: !isPhoto, onProgress: (p, s) => { if (p == null && s === 'loading language traineddata') hint(t('live.loadOcr')); } });
     if (!live.cam) return;
+    if (!isPhoto && (await textPlusImage(r))) return;
     const best = r.candidates[0];
     if (!best || best.score < (isPhoto ? 0.6 : 0.75)) {
       live.fails++;
@@ -710,6 +713,24 @@ async function runOcr(canvas, isPhoto) {
     }
   } catch (e) { if (!live.card) hint(e.message || String(e)); }
   finally { live.busy = false; }
+}
+
+// Text + Bild: Der gelesene Name (deutsch oder englisch) grenzt die Kandidaten des letzten Bildvergleichs ein.
+// Passt ein Name zu einem der besten Bildtreffer, gilt die Karte sofort als erkannt (auch bei schwachem Bild).
+async function textPlusImage(r) {
+  const m = live.lastM && performance.now() - live.lastMAt < 2500 ? live.lastM : null;
+  if (!m?.cands?.length) return false;
+  const names = [...new Set([...(r.hints.names || []), ...(r.hints.namesAll || [])])].filter((n) => n && n.length >= 3).slice(0, 8);
+  if (!names.length) return false;
+  const ids = await idsForNames(m.game, names).catch(() => null);
+  const near = m.cands.filter((c) => c.d <= 190);
+  let pick = ids ? near.find((c) => ids.has(c.id)) : null;
+  if (!pick) pick = near.find((c) => names.some((n) => sim(n, c.name) >= 0.82) || r.candidates.slice(0, 3).some((x) => x.card.game === m.game && sim(x.card.nameEn || x.card.name, c.name) >= 0.9));
+  if (!pick || !live.cam || live.sheet) return false;
+  const hk = m.game + '|' + pick.id;
+  if (live.card?._hid === hk) { live.okAt = Date.now(); live.needsMotion = true; return true; }
+  showFromHash({ game: m.game, id: pick.id, name: pick.name, d: pick.d, gap: 0, alts: m.cands.filter((c) => c.name === pick.name && c.id !== pick.id).slice(0, 6).map((c) => c.id) }, hk, 'textbild');
+  return true;
 }
 
 // Foto in voller Sensorauflösung; ohne ImageCapture das schärfste Videobild
