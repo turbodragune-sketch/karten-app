@@ -10,6 +10,7 @@ assert.equal(f['pokemon/sv05.json'].cards['sv05-112'].nd, 'Glurak');
 assert.equal(f['pokemon/sv05.json'].cards['sv05-112'].set, undefined, 'Set steht nur einmal in der Datei');
 assert.deepEqual(f['pokemon/index.json'].sets.sv05, ['Temporal Forces', 2024, 2, 'sv05']);
 assert.deepEqual(f['pokemon/index.json'].names[1], ['Charizard', 'sv05-112']);
+assert.deepEqual(f['pokemon/index.json'].names[2], ['Glurak', 'sv05-112'], 'deutscher Name auch in der Namensliste');
 assert.equal(safeSet('OP-01/Romance Dawn'), 'op-01_romance_dawn');
 
 // One Piece aus einer echten Preisdatei (falls vorhanden)

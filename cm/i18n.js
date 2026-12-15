@@ -10,6 +10,9 @@ const de = {
   'cm.open': 'Auf Cardmarket ansehen', 'cm.id': 'Cardmarket-Produkt-ID', 'cm.expansion': 'Erweiterung', 'cm.sheet': 'Datenblatt',
   'cm.noPrice': 'Für diese Karte hat Cardmarket gerade keinen Preis. Über den Knopf kannst du direkt auf Cardmarket nachsehen.',
   'cm.modeNote': 'Tiefstpreis = „ab“-Preis, Durchschnitt = Ø Verkaufspreis, Höchstpreis = höchster Cardmarket-Durchschnitt (Trend, 1, 7, 30 Tage).', 'cm.asOf': 'Stand {d}, Preise für Near Mint.',
+  'cm.timing': 'Erkannt nach {s} ({m}) · Kartendaten {d} · Preis {p}', 'cm.method.bild': 'Bild', 'cm.method.text': 'Text', 'cm.method.foto': 'Foto',
+  'cm.tTitle': 'Messungen der letzten Scans', 'cm.tHelp': 'So lange hat die App je Karte gebraucht: bis zur Erkennung und bis der Preis da war. Hilft beim Verbessern.',
+  'cm.tCard': 'Karte', 'cm.tFound': 'Erkannt', 'cm.tPrice': 'Mit Preis', 'cm.tNone': 'Noch keine Messungen. Scanne ein paar Karten.', 'cm.tClear': 'Messungen löschen',
   'p.cardList': 'Kartenliste', 'p.cardDb': 'Kartendatenbank',
   'tab.scan': 'Scannen', 'tab.coll': 'Sammlung', 'tab.settings': 'Einstellungen',
 
@@ -95,6 +98,9 @@ const en = {
   'cm.open': 'View on Cardmarket', 'cm.id': 'Cardmarket product ID', 'cm.expansion': 'Expansion', 'cm.sheet': 'Data sheet',
   'cm.noPrice': 'Cardmarket has no price for this card right now. Use the button to check Cardmarket directly.',
   'cm.modeNote': 'Lowest = "from" price, Average = avg. sell price, Highest = highest Cardmarket average (trend, 1, 7, 30 days).', 'cm.asOf': 'As of {d}, prices for Near Mint.',
+  'cm.timing': 'Recognized after {s} ({m}) · card data {d} · price {p}', 'cm.method.bild': 'image', 'cm.method.text': 'text', 'cm.method.foto': 'photo',
+  'cm.tTitle': 'Timings of recent scans', 'cm.tHelp': 'How long the app took per card: until recognized and until the price was shown. Helps with improvements.',
+  'cm.tCard': 'Card', 'cm.tFound': 'Recognized', 'cm.tPrice': 'With price', 'cm.tNone': 'No timings yet. Scan a few cards.', 'cm.tClear': 'Clear timings',
   'p.cardList': 'Card list', 'p.cardDb': 'Card database',
   'tab.scan': 'Scan', 'tab.coll': 'Collection', 'tab.settings': 'Settings',
 
