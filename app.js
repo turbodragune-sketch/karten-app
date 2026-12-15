@@ -1,7 +1,7 @@
 // Karten-Scanner – reines ES-Modul, kein Build-Schritt.
 // Erkennung: kostenlos per Texterkennung + freie Datenbanken (Standard),
 // optional Google Gemini (Gratis-Kontingent) oder Claude (kostenpflichtig).
-import { recognizeFree, findCards, searchByName, warmup, preloadIndex, preloadBild, bildReady, matchImage, cardFromId, sim, GAME_LABELS, SUPPORTED } from './erkennung.js';
+import { recognizeFree, findCards, searchByName, warmup, preloadIndex, preloadBild, preloadKdb, idsForNames, bildReady, matchImage, cardFromId, sim, GAME_LABELS, SUPPORTED } from './erkennung.js';
 import { t, setLang, getLang, detectLang, applyI18n, locale, LANGUAGES } from './i18n.js';
 import { Kamera, sample, sharpness, motion } from './kamera.js';
 
@@ -146,7 +146,7 @@ async function handleFile(file) {
   if (live.cam) stopLive();
   let img;
   try { img = await loadImage(file); } catch { return setStatus(t('rec.loadErr'), true); }
-  current = { card: null, prices: null, image: toJpeg(img, 1600, 0.9), thumb: toJpeg(img, 360, 0.75), candidates: [] };
+  current = { t: { start: performance.now(), method: 'foto' }, card: null, prices: null, image: toJpeg(img, 1600, 0.9), thumb: toJpeg(img, 360, 0.75), candidates: [] };
   ui.img.src = current.image; ui.img.hidden = false; ui.ph.hidden = true; ui.tag.hidden = true; ui.profile.hidden = true;
   await recognize();
 }
@@ -200,6 +200,7 @@ async function recognize(hint) {
 }
 
 async function selectCard(card) {
+  const tt = current.t; if (tt && !tt.logged) { const n = performance.now(); tt.found ||= n; tt.ready = n; }
   if ((!settings.game || settings.game === 'auto') && card.game && SUPPORTED.includes(card.game) && autoGame !== card.game) { autoGame = card.game; updateGameNow(); preloadBild(autoGame); }
   current.card = card; current.prices = null; current.loadingPrices = true;
   current.quick = card.cm || null; // sofort: Cardmarket-Preis aus den Kartendaten
@@ -217,11 +218,35 @@ async function loadPrices(noCache) {
   }
   if (current?.card !== card) return; // inzwischen andere Karte
   current.prices = prices; current.loadingPrices = false;
+  const tt = current.t; if (tt && !tt.logged && tt.ready) { tt.priced = performance.now(); tt.logged = true; logTiming(tt, card); }
   renderPriceTag(); renderProfile();
   if (current.id) saveCurrent(true);
 }
 
 /* ---------- Darstellung ---------- */
+
+/* ---------- Zeitmessung je Schritt (für Tests am Handy) ---------- */
+const LS_TIMES = 'kartenapp.messungen';
+const sec = (ms) => (ms / 1000).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' s';
+function timingParts(tt) {
+  if (!tt?.found) return null;
+  return { total: tt.found - tt.start, details: (tt.ready || tt.found) - tt.found, price: tt.priced ? tt.priced - (tt.ready || tt.found) : null, method: tt.method };
+}
+function timingText(tt) {
+  const p = timingParts(tt); if (!p) return '';
+  return t('tm.timing', { s: sec(Math.max(0, p.total)), m: t('tm.method.' + p.method), d: sec(p.details), p: p.price == null ? '…' : sec(p.price) });
+}
+function logTiming(tt, card) {
+  const p = timingParts(tt); if (!p) return;
+  const list = store.get(LS_TIMES, []);
+  list.unshift({ at: new Date().toISOString(), name: card.name, game: card.game, total: Math.round(p.total), details: Math.round(p.details), price: p.price == null ? null : Math.round(p.price), method: p.method, auto: !settings.game || settings.game === 'auto' });
+  store.set(LS_TIMES, list.slice(0, 30)); renderTimes();
+}
+function renderTimes() {
+  const el = $('#timesList'); if (!el) return;
+  const list = store.get(LS_TIMES, []);
+  el.innerHTML = list.length ? `<table class="src"><thead><tr><th>${esc(t('tm.card'))}</th><th class="n">${esc(t('tm.found'))}</th><th class="n">${esc(t('tm.price'))}</th></tr></thead><tbody>${list.map((x) => `<tr><td>${esc(x.name)}<br><span class="muted small">${esc(gameLabel(x.game))} · ${esc(t('tm.method.' + x.method))}${x.auto ? ' · ' + esc(t('ob.game.auto')) : ''}</span></td><td class="n">${sec(x.total)}</td><td class="n">${x.price == null ? '–' : sec(x.total + x.details + x.price)}</td></tr>`).join('')}</tbody></table>` : `<p class="muted small">${esc(t('tm.none'))}</p>`;
+}
 const fmt = (v, cur = 'EUR') => (v == null ? '–' : new Intl.NumberFormat(locale(), { style: 'currency', currency: /^[A-Z]{3}$/.test(cur) ? cur : 'EUR' }).format(v));
 
 function renderHeading() {
@@ -316,6 +341,7 @@ function renderProfile() {
     ${srcRows ? `<table class="src"><thead><tr><th>${esc(t('p.source'))}</th><th class="n">${esc(t('p.price'))}</th></tr></thead><tbody>${srcRows}</tbody></table>` : ''}
     <p class="muted small">${esc(t('p.asOf', { d: new Date(p.updatedAt).toLocaleString(locale()) }))}</p>`
     : `<p class="muted">${esc(current.loadingPrices ? t('p.loading') : t('p.noSource'))}</p>`}
+    ${current.t?.found ? `<p class="muted small timing">⏱ ${esc(timingText(current.t))}</p>` : ''}
     <div class="actions">${marketLinks(c)}</div>
     <dl class="facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
     <h3>${esc(t('p.cond'))}</h3>
@@ -423,13 +449,14 @@ $('#testKey').addEventListener('click', async () => {
     st.textContent = t('set.keyOk');
   } catch (e) { st.textContent = e.message; st.classList.add('err'); }
 });
+$('#timesClear').addEventListener('click', () => { store.set(LS_TIMES, []); renderTimes(); });
 $('#showOnboard').addEventListener('click', () => openOnboarding());
 
 function updateGameNow() { const g = (!settings.game || settings.game === 'auto') && autoGame ? t('scan.autoLocked', { g: gameLabel(autoGame) }) : gameLabel(settings.game); $('#gameNow').textContent = t('scan.gameNow', { g }); $('#liveGame').textContent = g; }
 // Sprache gewechselt: alles neu beschriften
 function relabel() {
   setLang(settings.lang || detectLang());
-  applyI18n(); fillSettings(); updateGameNow(); switches.forEach((f) => f());
+  applyI18n(); fillSettings(); updateGameNow(); switches.forEach((f) => f()); renderTimes();
   if (current?.card) { renderHeading(); renderPriceTag(); renderProfile(); }
   if (!$('#view-sammlung').hidden) renderCollection();
   if (!$('#onboard').hidden) drawOnboarding();
@@ -517,7 +544,7 @@ async function startLive() {
   liveUi.video.hidden = false; liveUi.guide.hidden = false; $('#liveTop').hidden = false; $('#liveBottom').hidden = false;
   liveUi.guide.appendChild(ui.tag); // Preisschild klebt an der Karte
   ui.img.hidden = true; ui.ph.hidden = true; ui.tag.hidden = true; ui.profile.hidden = true;
-  warmup(); preloadIndex(settings.game); preloadBild(settings.game);
+  warmup(); preloadIndex(settings.game); preloadBild(settings.game); preloadKdb(settings.game);
   try { await cam.start(); } catch (e) { stopLive(); setStatus(t('live.denied'), true); return; }
   live.cam = cam;
   Object.assign(live, { lastKey: null, hits: 0, card: null, prev: null, best: null, stableSince: performance.now(), searchSince: performance.now(), lastOcr: 0, fails: 0, sheet: false, needsMotion: false });
@@ -596,7 +623,8 @@ function liveTick() {
   const stable = now - live.stableSince;
   if (live.needsMotion && now - live.lastOcr < 5000) return; // Karte liegt still und ist erkannt: Akku sparen
   // Bild zuerst: solange der Bildabgleich die Karte noch finden kann, keine langsame Texterkennung
-  if (!live.card && stable < 1500 && bildReady(scanGame())) return;
+  // gilt auch für jede weitere Karte (vorher nur für die erste: danach lief die Texterkennung sofort mit und bremste)
+  if (stable < 1000 && bildReady(scanGame())) return;
   if (stable < 400 && now - live.lastOcr < 2500) { if (!live.card && now - live.lastOcr > 1500) hint(t('live.hold')); return; }
   if (now - live.lastOcr < 650) return;
   const best = live.best; live.best = null;
@@ -612,6 +640,7 @@ async function hashStep(r) {
   try {
     const m = await matchImage(liveUi.video, r, scanGame());
     if (!m || !live.cam || live.sheet) return;
+    live.lastM = m; live.lastMAt = performance.now(); // für Text + Bild
     const ok = m.d <= HASH_OK.d && m.gap >= HASH_OK.gap;
     const sure = m.d <= HASH_SURE.d && m.gap >= HASH_SURE.gap;
     const hk = m.game + '|' + m.id;
@@ -622,7 +651,7 @@ async function hashStep(r) {
   } catch (e) { console.warn('Bildabgleich', e); }
   finally { live.hashBusy = false; }
 }
-async function showFromHash(m, hk) {
+async function showFromHash(m, hk, method = 'bild') {
   navigator.vibrate?.(25);
   live.okAt = Date.now(); live.needsMotion = true; live.fails = 0; live.refine = null;
   liveUi.guide.classList.add('ok'); hint('');
@@ -630,7 +659,7 @@ async function showFromHash(m, hk) {
   const quickCard = { game: m.game, gameLabel: GAME_LABELS[m.game], name: m.name, _hid: hk, _key: hk };
   live.card = quickCard;
   const r = guideRect(); const shot = r ? cropFrom(liveUi.video, r, 700) : null;
-  current = { card: quickCard, prices: null, loadingPrices: true, image: shot ? shot.toDataURL('image/jpeg', 0.85) : '', thumb: shot ? toJpeg(shot, 360, 0.75) : '', candidates: [] };
+  current = { t: { start: live.searchSince, method, found: performance.now() }, card: quickCard, prices: null, loadingPrices: true, image: shot ? shot.toDataURL('image/jpeg', 0.85) : '', thumb: shot ? toJpeg(shot, 360, 0.75) : '', candidates: [] };
   renderPriceTag();
   const full = await cardFromId(m.game, m.id, getLang() === 'de' ? 'de' : 'en').catch(() => null);
   if (live.card !== quickCard) return;
@@ -681,6 +710,7 @@ async function runOcr(canvas, isPhoto) {
   try {
     const r = await recognizeFree(canvas, { game: scanGame(), sharpen: !isPhoto, fast: !isPhoto, onProgress: (p, s) => { if (p == null && s === 'loading language traineddata') hint(t('live.loadOcr')); } });
     if (!live.cam) return;
+    if (!isPhoto && (await textPlusImage(r))) return;
     const best = r.candidates[0];
     if (!best || best.score < (isPhoto ? 0.6 : 0.75)) {
       live.fails++;
@@ -701,7 +731,7 @@ async function runOcr(canvas, isPhoto) {
       if (!live.card || live.card._key !== key) {
         navigator.vibrate?.(25);
         live.card = { ...best.card, _key: key, confidence: Math.min(1, best.score), condition: null };
-        current = { card: live.card, prices: null, image: canvas.toDataURL('image/jpeg', 0.88), thumb: toJpeg(canvas, 360, 0.75), candidates: r.candidates, ocrText: r.ocrText };
+        current = { t: { start: live.searchSince, method: isPhoto ? 'foto' : 'text', found: performance.now() }, card: live.card, prices: null, image: canvas.toDataURL('image/jpeg', 0.88), thumb: toJpeg(canvas, 360, 0.75), candidates: r.candidates, ocrText: r.ocrText };
         // Nur der Name war lesbar (keine Nummer): mit einem scharfen Foto den genauen Druck nachprüfen
         live.refine = !isPhoto && !r.hints.number && !(r.hints.codes || []).length && live.cam.capture ? key : null;
         await selectCard(live.card);
@@ -710,6 +740,24 @@ async function runOcr(canvas, isPhoto) {
     }
   } catch (e) { if (!live.card) hint(e.message || String(e)); }
   finally { live.busy = false; }
+}
+
+// Text + Bild: Der gelesene Name grenzt die Kandidaten des letzten Bildvergleichs ein.
+// Passt ein Name zu einem der besten Bildtreffer, gilt die Karte sofort als erkannt (auch bei schwachem Bild).
+async function textPlusImage(r) {
+  const m = live.lastM && performance.now() - live.lastMAt < 2500 ? live.lastM : null;
+  if (!m?.cands?.length) return false;
+  const names = [...new Set([...(r.hints.names || []), ...(r.hints.namesAll || [])])].filter((n) => n && n.length >= 3).slice(0, 8);
+  if (!names.length) return false;
+  const ids = await idsForNames(m.game, names).catch(() => null); // deutsche und englische Namen aus der Kartendatenbank
+  const near = m.cands.filter((c) => c.d <= 190);
+  let pick = ids ? near.find((c) => ids.has(c.id)) : null;
+  if (!pick) pick = near.find((c) => names.some((n) => sim(n, c.name) >= 0.82) || r.candidates.slice(0, 3).some((x) => x.card.game === m.game && sim(x.card.nameEn || x.card.name, c.name) >= 0.9));
+  if (!pick || !live.cam || live.sheet) return false;
+  const hk = m.game + '|' + pick.id;
+  if (live.card?._hid === hk) { live.okAt = Date.now(); live.needsMotion = true; return true; }
+  showFromHash({ game: m.game, id: pick.id, name: pick.name, d: pick.d, gap: 0, alts: m.cands.filter((c) => c.name === pick.name && c.id !== pick.id).slice(0, 6).map((c) => c.id) }, hk, 'textbild');
+  return true;
 }
 
 // Foto in voller Sensorauflösung; ohne ImageCapture das schärfste Videobild
@@ -776,11 +824,11 @@ function initModes() {
   const refresh = () => { switches.forEach((f) => f()); renderPriceTag(); if (current?.card) renderProfile(); if (!$('#view-sammlung').hidden) renderCollection(); };
   if (typeof P().onChange === 'function') P().onChange(refresh);
 }
-applyI18n(); fillSettings(); updateBadge(); initModes(); updateGameNow();
+applyI18n(); fillSettings(); updateBadge(); initModes(); updateGameNow(); renderTimes();
 show(['scan', 'sammlung', 'einstellungen'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'scan');
 if (!settings.onboarded) openOnboarding();
 // Texterkennung schon im Hintergrund laden, damit der erste Scan nicht wartet
-if (settings.engine === 'free') setTimeout(() => { warmup(); preloadIndex(settings.game); preloadBild(settings.game); }, 1500);
+if (settings.engine === 'free') setTimeout(() => { warmup(); preloadIndex(settings.game); preloadBild(settings.game); preloadKdb(settings.game); }, 1500);
 // Testhilfe: ?debug blendet eine Karte im Live-Scan ein, ohne Texterkennung
-if (/[?&]debug\b/.test(location.search)) window.kartenDebug = { async show(card) { live.card = card; current = { card, prices: null, image: '', thumb: '', candidates: [] }; await selectCard(card); } };
+if (/[?&]debug\b/.test(location.search)) window.kartenDebug = { async show(card, ms = 0) { const n = performance.now(); live.card = card; current = { t: ms ? { start: n - ms, method: 'bild', found: n } : null, card, prices: null, image: '', thumb: '', candidates: [] }; await selectCard(card); } };
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

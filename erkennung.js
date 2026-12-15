@@ -235,7 +235,10 @@ function fromScryfall(c) {
   };
 }
 async function lookupMtg(h) {
-  const out = [];
+  // zuerst offline in der Kartendatenbank; nur wenn dort nichts Sicheres steht, Scryfall fragen
+  const db = await lookupKdb(h, 'mtg').catch(() => null);
+  if (db?.some((x) => x.score >= 0.85)) return db;
+  const out = [...(db || [])];
   if (h.setCode && h.number) {
     const c = await getJson(`https://api.scryfall.com/cards/${encodeURIComponent(h.setCode)}/${encodeURIComponent(h.number)}${h.lang && h.lang !== 'en' ? '/' + h.lang : ''}`);
     if (c?.object === 'card') out.push({ card: fromScryfall(c), score: 1 });
@@ -368,7 +371,8 @@ async function lookupPokemonFast(h) {
   return full.filter(Boolean);
 }
 async function lookupPokemon(h) {
-  const fast = await lookupPokemonFast(h).catch(() => null);
+  // TCGdex-Liste nicht erreichbar: Namensliste der Kartendatenbank (de + en)
+  const fast = (await lookupPokemonFast(h).catch(() => null)) ?? (await lookupKdb(h, 'pokemon').catch(() => null));
   if (fast && fast.some((x) => x.score >= 0.75)) return fast;
   const out = [...(fast || []), ...(await pokemonByNumber(h))];
   if (out.some((x) => x.score >= 0.9)) return out;
@@ -417,7 +421,9 @@ async function lookupYgo(h) {
 
 // --- Disney Lorcana (Lorcast) ---
 async function lookupLorcana(h) {
-  const out = [];
+  const db = await lookupKdb(h, 'lorcana').catch(() => null);
+  if (db?.some((x) => x.score >= 0.85)) return db;
+  const out = [...(db || [])];
   for (const n of h.names.slice(0, 3)) {
     const r = await getJson('https://api.lorcast.com/v0/cards/search?q=' + encodeURIComponent(n));
     for (const c of (r?.results || []).slice(0, 8)) out.push({
@@ -526,7 +532,8 @@ export async function matchImage(src, r, game) {
     const b = top[0]; if (!b) continue;
     const name = ix.names[ix.ni[b.i]];
     const other = top.find((x) => ix.names[ix.ni[x.i]] !== name);
-    res.push({ game: g, id: ix.ids[b.i], name, d: b.d, gap: other ? other.d - b.d : 64, alts: top.filter((x) => x.i !== b.i && ix.names[ix.ni[x.i]] === name).slice(0, 6).map((x) => ix.ids[x.i]) });
+    res.push({ game: g, id: ix.ids[b.i], name, d: b.d, gap: other ? other.d - b.d : 64, alts: top.filter((x) => x.i !== b.i && ix.names[ix.ni[x.i]] === name).slice(0, 6).map((x) => ix.ids[x.i]),
+      cands: top.slice(0, 10).map((x) => ({ id: ix.ids[x.i], name: ix.names[ix.ni[x.i]], d: x.d })) });
   }
   if (!res.length) return null;
   res.sort((a, b) => a.d - b.d);
@@ -537,6 +544,59 @@ export async function matchImage(src, r, game) {
 /* Gemeinsame Kartendatenbank (Branch kartendaten): Ersatz, wenn Scryfall/TCGdex nicht antworten */
 const KDB = 'https://raw.githubusercontent.com/turbodragune-sketch/karten-app/kartendaten/';
 const safeSet = (x) => String(x || 'x').toLowerCase().replace(/[^a-z0-9._-]+/g, '_').slice(0, 60) || 'x';
+// Namensliste der Datenbank einmal laden und gruppieren (Name -> IDs); danach Suche ganz ohne Netz
+const kdbNames = {};
+function kdbNameIndex(game) {
+  if (!kdbNames[game]) {
+    kdbNames[game] = cachedJson(`${KDB}${game}/index.json`, 60000, 864e5).then((d) => {
+      if (!d?.names?.length) throw new Error('leer');
+      const by = new Map();
+      for (const [n, id] of d.names) { const k = norm(n); if (!k) continue; if (!by.has(k)) by.set(k, []); by.get(k).push(id); }
+      return { by, keys: [...by.keys()], sets: d.sets || {} };
+    });
+    kdbNames[game].catch(() => { delete kdbNames[game]; });
+  }
+  return kdbNames[game];
+}
+const KDB_GAMES = ['mtg', 'pokemon', 'lorcana', 'onepiece'];
+export function preloadKdb(game) { for (const g of (game && game !== 'auto' ? [game] : ['pokemon', 'mtg'])) if (KDB_GAMES.includes(g)) kdbNameIndex(g).catch(() => {}); }
+// gelesene Namen -> passende Namensschlüssel der Datenbank (exakt oder unscharf)
+function kdbKeys(ix, names, min = 0.72) {
+  const hits = new Map();
+  for (const n of names) {
+    const k = norm(n); if (!k || k.length < 3) continue;
+    if (ix.by.has(k)) { hits.set(k, 1); continue; }
+    for (const key of ix.keys) { if (Math.abs(key.length - k.length) > 4) continue; const sc = sim(k, key); if (sc >= min && sc > (hits.get(key) || 0)) hits.set(key, sc); }
+  }
+  return [...hits.entries()].sort((a, b) => b[1] - a[1]);
+}
+// Alle Karten-IDs, deren Name (deutsch oder englisch) zu einem gelesenen Namen passt – für Text + Bild
+export async function idsForNames(game, names) {
+  if (!KDB_GAMES.includes(game)) return null;
+  const ix = await kdbNameIndex(game).catch(() => null); if (!ix) return null;
+  const out = new Map();
+  for (const [key, sc] of kdbKeys(ix, names, 0.8).slice(0, 4)) for (const id of ix.by.get(key)) if (!out.has(id)) out.set(id, sc);
+  return out;
+}
+// Ersatzsuche ohne Netzabfragen: gelesene Namen gegen die Namensliste, Nummer/Set grenzen den Druck ein
+export async function lookupKdb(h, game) {
+  const ix = await kdbNameIndex(game).catch(() => null);
+  if (!ix) return null;
+  const names = [...new Set([...(h.names || []), ...(h.namesAll || [])])].filter((n) => n && n.length >= 3).slice(0, 8);
+  if (!names.length) return [];
+  const cand = [];
+  for (const [key, sc] of kdbKeys(ix, names).slice(0, 3)) for (const id of ix.by.get(key)) {
+    let s = sc * 0.9;
+    const set = game === 'mtg' ? id.split('/')[0] : game === 'pokemon' ? id.slice(0, id.lastIndexOf('-')) : null;
+    if (h.setCode && set && set === h.setCode) s += 0.1;
+    if (h.number && (id.endsWith('/' + h.number) || id.endsWith('-' + h.number) || id.endsWith('-' + h.number.padStart(3, '0')))) s += 0.12;
+    cand.push({ id, s });
+  }
+  cand.sort((a, b) => b.s - a.s);
+  const best = cand.slice(0, h.number || h.setCode ? 6 : 4);
+  const full = await Promise.all(best.map((x) => (game === 'mtg' ? kdbCard(game, x.id) : cardFromId(game, x.id)).then((card) => card && { card, score: x.s + 0.1 * overlap(h.text, card.kuenstler) }).catch(() => null)));
+  return full.filter(Boolean);
+}
 export async function kdbCard(game, id) {
   const set = game === 'mtg' ? id.split('/')[0] : game === 'pokemon' ? id.slice(0, id.lastIndexOf('-')) : null;
   if (!set) return null;

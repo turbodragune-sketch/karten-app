@@ -21,6 +21,9 @@ const de = {
   'scan.sub': 'Live-Scan starten und die Karte vor die Kamera halten. Die App erkennt die Karte selbst und zeigt den Preis, kostenlos.',
   'scan.placeholder': 'Karte flach hinlegen, gut ausleuchten, ohne Spiegelung',
   'scan.live': 'Live-Scan starten', 'scan.photo': 'Foto', 'scan.file': 'Bild wählen',
+  'tm.timing': 'Erkannt nach {s} ({m}) · Kartendaten {d} · Preis {p}', 'tm.method.bild': 'Bild', 'tm.method.text': 'Text', 'tm.method.textbild': 'Text + Bild', 'tm.method.foto': 'Foto',
+  'tm.title': 'Messungen der letzten Scans', 'tm.help': 'So lange hat die App je Karte gebraucht: bis zur Erkennung und bis der Preis da war. Hilft beim Verbessern.',
+  'tm.card': 'Karte', 'tm.found': 'Erkannt', 'tm.price': 'Mit Preis', 'tm.none': 'Noch keine Messungen. Scanne ein paar Karten.', 'tm.clear': 'Messungen löschen',
   'scan.gameNow': 'Kartenart: {g}', 'scan.autoLocked': '{g} (automatisch)', 'p.cardDb': 'Kartendatenbank',
 
   'live.hint': 'Karte in den Rahmen halten', 'live.reading': 'Lese …', 'live.found': 'Erkannt', 'live.searching': 'Suche Karte …',
@@ -100,6 +103,9 @@ const en = {
   'scan.sub': 'Start the live scan and hold the card in front of the camera. The app recognizes it and shows the price, for free.',
   'scan.placeholder': 'Lay the card flat, light it well, avoid glare',
   'scan.live': 'Start live scan', 'scan.photo': 'Photo', 'scan.file': 'Choose image',
+  'tm.timing': 'Recognized after {s} ({m}) · card data {d} · price {p}', 'tm.method.bild': 'image', 'tm.method.text': 'text', 'tm.method.textbild': 'text + image', 'tm.method.foto': 'photo',
+  'tm.title': 'Timings of recent scans', 'tm.help': 'How long the app took per card: until recognized and until the price was shown. Helps with improvements.',
+  'tm.card': 'Card', 'tm.found': 'Recognized', 'tm.price': 'With price', 'tm.none': 'No timings yet. Scan a few cards.', 'tm.clear': 'Clear timings',
   'scan.gameNow': 'Card game: {g}', 'scan.autoLocked': '{g} (auto)', 'p.cardDb': 'Card database',
 
   'live.hint': 'Hold the card inside the frame', 'live.reading': 'Reading …', 'live.found': 'Recognized', 'live.searching': 'Looking for card …',
