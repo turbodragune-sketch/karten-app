@@ -108,7 +108,8 @@ export function buildFiles(game, src) {
     files[`${game}/${safeSet(code)}.json`] = { v: 1, game, set: s, cards };
     sets[code] = [s.name || code, s.year || null, Object.keys(cards).length, safeSet(code)];
   }
-  const names = src.cards.map((c) => [c.n, c.id]);
+  // Namensliste für die Suche ohne Netz: englischer und (falls anders) deutscher Name
+  const names = src.cards.flatMap((c) => (c.nd && c.nd !== c.n ? [[c.n, c.id], [c.nd, c.id]] : [[c.n, c.id]]));
   files[`${game}/index.json`] = { v: 1, game, label: src.label, updatedAt: new Date().toISOString(), sets, names };
   return files;
 }
