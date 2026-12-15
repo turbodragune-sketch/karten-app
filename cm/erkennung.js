@@ -90,7 +90,41 @@ function prepare(img, sharpen, maxEdge = 1800) {
   return c;
 }
 
+/* ---------------- Native App (Android, Capacitor): Googles Texterkennung ML Kit ---------------- */
+// Läuft auf dem Gerät, kostenlos, liest einen Kartennamen in Sekundenbruchteilen. Im Browser nicht verfügbar -> Tesseract.
+export const isNative = () => !!window.Capacitor?.isNativePlatform?.();
+function nativeCall(plugin, method, opts) {
+  const C = window.Capacitor; const P = C?.Plugins?.[plugin];
+  if (P && typeof P[method] === 'function') return P[method](opts);
+  if (typeof C?.nativePromise === 'function') return C.nativePromise(plugin, method, opts);
+  return Promise.reject(new Error('Plugin fehlt: ' + plugin));
+}
+let nativeOk = null; // null = unbekannt, false = nicht nutzbar
+async function ocrNative(img) {
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const k = Math.min(1, 1600 / Math.max(iw, ih));
+  const c = document.createElement('canvas'); c.width = Math.round(iw * k); c.height = Math.round(ih * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  const data = c.toDataURL('image/jpeg', 0.9).split(',')[1];
+  const f = await nativeCall('Filesystem', 'writeFile', { path: 'kartenscan.jpg', data, directory: 'CACHE' });
+  const r = await nativeCall('TextRecognition', 'processImage', { path: f.uri });
+  const lines = [];
+  for (const b of r?.blocks || []) for (const l of b.lines || []) {
+    const bb = l.boundingBox || {}; const tx = String(l.text || '').replace(/\s+/g, ' ').trim();
+    if (tx) lines.push({ text: tx, conf: 90, x: bb.left || 0, y: bb.top || 0, w: (bb.right || 0) - (bb.left || 0), h: (bb.bottom || 0) - (bb.top || 0) });
+  }
+  lines.sort((a, b) => a.y - b.y || a.x - b.x);
+  const bottomText = lines.filter((l) => l.y > c.height * 0.78).map((l) => l.text).join('\n');
+  return { text: lines.map((l) => l.text).join('\n') || r?.text || '', bottomText, lines, width: c.width, height: c.height, engine: 'mlkit' };
+}
+async function tryNative(img) {
+  if (!isNative() || nativeOk === false) return null;
+  try { const o = await ocrNative(img); nativeOk = true; return o; }
+  catch (e) { console.warn('ML Kit nicht nutzbar, nehme Tesseract', e); if (nativeOk === null) nativeOk = false; return null; }
+}
+
 export async function ocr(img, onProgress, sharpen) {
+  const nat = await tryNative(img); if (nat) return nat;
   const worker = await getWorker(onProgress);
   await worker.setParameters({ tessedit_pageseg_mode: '3' });
   const canvas = prepare(img, sharpen);
@@ -115,6 +149,7 @@ export async function ocr(img, onProgress, sharpen) {
 // Der Regeltext in der Mitte kostet die meiste Zeit und wird für die Suche kaum gebraucht.
 // Beide Streifen laufen gleichzeitig in zwei Lesern.
 export async function ocrFast(img, onProgress, sharpen) {
+  const nat = await tryNative(img); if (nat) return nat;
   const [w1, w2] = await Promise.all([getWorker(onProgress), getWorker2()]);
   await w1.setParameters({ tessedit_pageseg_mode: '6' });
   const canvas = prepare(img, sharpen, 1300);
@@ -134,7 +169,7 @@ export async function ocrFast(img, onProgress, sharpen) {
   const [top, bot] = await Promise.all([read(w1, 0, 0.17, 1), read(w2, 0.8, 1, 1.8)]);
   return { text: top.text + '\n' + bot.text, bottomText: bot.text, lines: [...top.lines, ...bot.lines], width: canvas.width, height: canvas.height };
 }
-export function warmup() { return Promise.all([getWorker(), getWorker2()]).catch(() => null); }
+export function warmup() { if (isNative() && nativeOk !== false) return Promise.resolve(null); return Promise.all([getWorker(), getWorker2()]).catch(() => null); }
 export async function terminate() { if (workerP) { (await workerP).terminate(); workerP = null; } }
 
 /* ---------------- Hinweise aus dem Text ---------------- */

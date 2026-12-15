@@ -1,0 +1,6 @@
+{
+  "appId": "io.github.turbodragune.cmscanner",
+  "appName": "Cardmarket-Scanner",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}
