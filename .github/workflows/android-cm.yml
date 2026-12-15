@@ -33,7 +33,7 @@ jobs:
         run: node cm/preis.test.mjs
       - name: Capacitor-Projekt erzeugen
         run: |
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npm run add
       - name: APK bauen
         working-directory: app-android/android
