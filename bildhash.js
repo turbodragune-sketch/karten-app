@@ -100,10 +100,12 @@ export function boxes(cw, ch) {
 
 // Zweistufige Suche: grob über alle Karten mit 27 Lagen, dann um die beste Lage fein nachjustieren,
 // aber nur noch gegen die besten Kandidaten. getGray([x,y,w,h]) liefert das Graubild (W×H) eines Ausschnitts.
-export async function matchCrop(index, getGray, cw, ch, region) {
+// searchFn (optional): grobe Suche woanders rechnen lassen, z.B. im Web Worker (Cardmarket-Scanner)
+export async function matchCrop(index, getGray, cw, ch, region, searchFn) {
   const bx = boxes(cw, ch);
   const qs = []; for (const b of bx) qs.push(hashGray(await getGray(b), region));
-  const coarse = search(index, qs, 8);
+  const coarse = (searchFn && (await searchFn(qs, 8).catch(() => null))) || search(index, qs, 8);
+  if (!coarse.length) return [];
   // beste Lage für den besten Kandidaten finden
   const o = coarse[0].i * WORDS; let bi = 0, bd = BITS;
   qs.forEach((q, k) => { let d = 0; for (let w = 0; w < WORDS; w++) d += popcount(index.hashes[o + w] ^ q[w]); if (d < bd) { bd = d; bi = k; } });

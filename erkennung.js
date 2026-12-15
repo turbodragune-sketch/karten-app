@@ -484,9 +484,26 @@ async function lookupPriceData(h, game) {
 /* ---------------- Bildabgleich (wie die großen Scanner-Apps) ---------------- */
 const BILD_BASE = 'https://raw.githubusercontent.com/turbodragune-sketch/karten-app/bilddaten/';
 const bildIdx = {};
+// Web Worker für die grobe Bildsuche (fällt auf das Rechnen im Vordergrund zurück, falls nicht verfügbar)
+let bWorker = null, wSeq = 0; const wWait = new Map(); const wGames = new Set();
+function getBildWorker() {
+  if (bWorker === null) {
+    try {
+      bWorker = new Worker(new URL('./bildsuche.worker.js', import.meta.url), { type: 'module' });
+      bWorker.onmessage = (e) => { const f = wWait.get(e.data.id); if (f) { wWait.delete(e.data.id); f(e.data.top); } };
+      bWorker.onerror = () => { bWorker = false; wWait.forEach((f) => f(null)); wWait.clear(); };
+    } catch { bWorker = false; }
+  }
+  return bWorker || null;
+}
+function workerSend(game, ix) { const w = getBildWorker(); if (w && !wGames.has(game)) { w.postMessage({ type: 'load', game, hashes: ix.hashes.slice() }); wGames.add(game); } }
+function workerSearch(game) {
+  const w = getBildWorker(); if (!w || !wGames.has(game)) return null;
+  return (qs, k) => new Promise((res, rej) => { const id = ++wSeq; wWait.set(id, (top) => (top ? res(top) : rej(new Error('kein Index')))); w.postMessage({ type: 'search', game, id, qs, k }); setTimeout(() => { if (wWait.delete(id)) rej(new Error('Zeit')); }, 4000); });
+}
 export function loadBildIndex(game) {
   if (!bildIdx[game]) {
-    bildIdx[game] = { p: cachedJson(BILD_BASE + game + '.json', 90000, 864e5).then((j) => { if (!j?.ids?.length) throw new Error('leer'); const ix = decodeIndex(j); bildIdx[game].ix = ix; return ix; }) };
+    bildIdx[game] = { p: cachedJson(BILD_BASE + game + '.json', 90000, 864e5).then((j) => { if (!j?.ids?.length) throw new Error('leer'); const ix = decodeIndex(j); bildIdx[game].ix = ix; workerSend(game, ix); return ix; }) };
     bildIdx[game].p.catch(() => { setTimeout(() => delete bildIdx[game], 60000); });
   }
   return bildIdx[game].p;
@@ -499,11 +516,13 @@ let hcv = null, hctx = null;
 // src: Video/Canvas/Bild, r: Ausschnitt {sx, sy, sw, sh} (Rahmen mit Rand). Nur bereits geladene Indizes werden genutzt.
 export async function matchImage(src, r, game) {
   if (!hcv) { hcv = document.createElement('canvas'); hcv.width = W; hcv.height = H; hctx = hcv.getContext('2d', { willReadFrequently: true }); hctx.imageSmoothingQuality = 'high'; }
-  const getGray = ([x, y, w, h]) => { hctx.drawImage(src, r.sx + x, r.sy + y, w, h, 0, 0, W, H); return toGray(hctx.getImageData(0, 0, W, H).data, 4); };
+  // Graubilder je Ausschnitt nur einmal berechnen, auch wenn mehrere Spiele durchsucht werden
+  const grayMemo = new Map();
+  const getGray = (b) => { const k = b.map((v) => Math.round(v)).join(','); let g = grayMemo.get(k); if (!g) { const [x, y, w, h] = b; hctx.drawImage(src, r.sx + x, r.sy + y, w, h, 0, 0, W, H); g = toGray(hctx.getImageData(0, 0, W, H).data, 4); grayMemo.set(k, g); } return g; };
   const res = [];
   for (const g of bildGames(game)) {
     const ix = bildIdx[g]?.ix; if (!ix) { loadBildIndex(g).catch(() => {}); continue; }
-    const top = await matchCrop(ix, getGray, r.sw, r.sh, ix.region || regionOf(g));
+    const top = await matchCrop(ix, getGray, r.sw, r.sh, ix.region || regionOf(g), workerSearch(g));
     const b = top[0]; if (!b) continue;
     const name = ix.names[ix.ni[b.i]];
     const other = top.find((x) => ix.names[ix.ni[x.i]] !== name);
@@ -515,13 +534,27 @@ export async function matchImage(src, r, game) {
   if (res[1]) best.gap = Math.min(best.gap, res[1].d - best.d);
   return best;
 }
+/* Gemeinsame Kartendatenbank (Branch kartendaten): Ersatz, wenn Scryfall/TCGdex nicht antworten */
+const KDB = 'https://raw.githubusercontent.com/turbodragune-sketch/karten-app/kartendaten/';
+const safeSet = (x) => String(x || 'x').toLowerCase().replace(/[^a-z0-9._-]+/g, '_').slice(0, 60) || 'x';
+export async function kdbCard(game, id) {
+  const set = game === 'mtg' ? id.split('/')[0] : game === 'pokemon' ? id.slice(0, id.lastIndexOf('-')) : null;
+  if (!set) return null;
+  const d = await cachedJson(`${KDB}${game}/${safeSet(set)}.json`, 20000, 864e5);
+  const c = d?.cards?.[id]; if (!c) return null;
+  return {
+    game, gameLabel: GAME_LABELS[game], name: (game === 'pokemon' && c.nd) || c.n, nameEn: c.n, setName: d.set?.name, setCode: set, number: c.num,
+    year: d.set?.year || null, rarity: c.r || null, kuenstler: c.a || null, language: null, foil: false, variante: c.v || null,
+    image: c.img || null, cmId: c.cm || null, sourceDb: t('p.cardDb'),
+  };
+}
 // Vollständige Kartendaten zu einem Bildtreffer
 export async function cardFromId(game, id, lang = 'de') {
-  if (game === 'pokemon' || game === 'pokemonjp') return (await fromTcgdex(lang, { id })) || (await fromTcgdex('en', { id }));
+  if (game === 'pokemon' || game === 'pokemonjp') return (await fromTcgdex(lang, { id })) || (await fromTcgdex('en', { id })) || (await kdbCard('pokemon', id).catch(() => null));
   if (game === 'mtg') {
     const [set, num] = id.split('/');
     const c = (lang !== 'en' && (await getJson(`https://api.scryfall.com/cards/${encodeURIComponent(set)}/${encodeURIComponent(num)}/${lang}`))) || (await getJson(`https://api.scryfall.com/cards/${encodeURIComponent(set)}/${encodeURIComponent(num)}`));
-    return c?.object === 'card' ? fromScryfall(c) : null;
+    return c?.object === 'card' ? fromScryfall(c) : await kdbCard('mtg', id).catch(() => null);
   }
   if (game === 'yugioh') {
     const [cid, img] = id.split(':');
