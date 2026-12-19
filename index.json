@@ -1,0 +1,19 @@
+{
+ "updatedAt": "2026-12-19T01:16:44.680Z",
+ "games": {
+  "mtg": {
+   "shards": 100,
+   "count": 130823
+  },
+  "onepiece": {
+   "file": "onepiece.json",
+   "count": 13373,
+   "expansions": 156
+  },
+  "lorcana": {
+   "file": "lorcana.json",
+   "count": 3700,
+   "expansions": 27
+  }
+ }
+}
