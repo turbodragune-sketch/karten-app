@@ -49,6 +49,26 @@ function queriesFor(fr, region) {
   return { qs, src, edge };
 }
 
+// mittlere Farbe der Kartenmitte (30–70 % breit, 30–60 % hoch) im Kamerabild, über die Kartenecken entzerrt
+function centerColor(fr, quad) {
+  const m = homography(quad, W, H); if (!m || !fr.px) return null;
+  let r = 0, g = 0, b = 0, n = 0;
+  for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) {
+    const u = W * (0.3 + 0.4 * (i + 0.5) / 8), v = H * (0.3 + 0.3 * (j + 0.5) / 8), z = m[6] * u + m[7] * v + 1;
+    const x = Math.round((m[0] * u + m[1] * v + m[2]) / z), y = Math.round((m[3] * u + m[4] * v + m[5]) / z);
+    if (x < 0 || y < 0 || x >= fr.w || y >= fr.h) continue;
+    const o = (y * fr.w + x) * 4; r += fr.px[o]; g += fr.px[o + 1]; b += fr.px[o + 2]; n++;
+  }
+  return n ? [r / n, g / n, b / n] : null;
+}
+// Farbabstand unabhängig von der Helligkeit des Raums: Farbanteile + relative Helligkeit
+function colorPenalty(a, b) {
+  const sa = a[0] + a[1] + a[2] + 1, sb = b[0] + b[1] + b[2] + 1;
+  const dc = Math.hypot(a[0] / sa - b[0] / sb, a[1] / sa - b[1] / sb, a[2] / sa - b[2] / sb);
+  const dl = Math.abs(Math.log(sa / sb));
+  return Math.round(350 * dc + 45 * dl);
+}
+
 // Fingerabdrücke fast ohne Struktur (glatte Fläche, leere Tischplatte) passen zufällig zu schlichten Karten: weglassen
 const bitsOf = (q) => { let n = 0; for (let w = 0; w < WORDS; w++) n += popcount(q[w]); return n; };
 export function scanIndex(fr, index, region, k = 8) {
