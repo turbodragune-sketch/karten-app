@@ -6,7 +6,8 @@
 // Später in der nativen App (Capacitor) kann ocr() durch ML Kit ersetzt werden, der Rest bleibt gleich.
 
 import { t } from './i18n.js';
-import { W, H, toGray, decodeIndex, matchCrop, regionOf } from './bildhash.js';
+import { decodeIndex, regionOf } from './bildhash.js';
+import { prepareFrame, scanIndex } from './bildscan.js';
 
 const TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js';
 // Tägliche Preisdateien (tools/preise-sync.mjs) dienen auch als Kartenliste für Spiele ohne freie Karten-API
@@ -496,16 +497,17 @@ function getBildWorker() {
   if (bWorker === null) {
     try {
       bWorker = new Worker(new URL('./bildsuche.worker.js', import.meta.url), { type: 'module' });
-      bWorker.onmessage = (e) => { const f = wWait.get(e.data.id); if (f) { wWait.delete(e.data.id); f(e.data.top); } };
+      bWorker.onmessage = (e) => { const f = wWait.get(e.data.id); if (f) { wWait.delete(e.data.id); f(e.data.res || e.data.top || null); } };
       bWorker.onerror = () => { bWorker = false; wWait.forEach((f) => f(null)); wWait.clear(); };
     } catch { bWorker = false; }
   }
   return bWorker || null;
 }
 function workerSend(game, ix) { const w = getBildWorker(); if (w && !wGames.has(game)) { w.postMessage({ type: 'load', game, hashes: ix.hashes.slice() }); wGames.add(game); } }
-function workerSearch(game) {
-  const w = getBildWorker(); if (!w || !wGames.has(game)) return null;
-  return (qs, k) => new Promise((res, rej) => { const id = ++wSeq; wWait.set(id, (top) => (top ? res(top) : rej(new Error('kein Index')))); w.postMessage({ type: 'search', game, id, qs, k }); setTimeout(() => { if (wWait.delete(id)) rej(new Error('Zeit')); }, 4000); });
+// kompletter Bildabgleich im Worker; null = Worker nicht verfügbar
+function workerScan(msg) {
+  const w = getBildWorker(); if (!w) return null;
+  return new Promise((res, rej) => { const id = ++wSeq; wWait.set(id, (r) => (r ? res(r) : rej(new Error('kein Ergebnis')))); w.postMessage({ ...msg, id }, [msg.px.buffer]); setTimeout(() => { if (wWait.delete(id)) rej(new Error('Zeit')); }, 4000); });
 }
 export function loadBildIndex(game) {
   if (!bildIdx[game]) {
@@ -519,21 +521,40 @@ export function preloadBild(game) { for (const g of bildGames(game)) loadBildInd
 // Ist für die eingestellte Kartenart schon ein Bild-Index geladen? (dann zuerst per Bild erkennen, Text nur zur Verfeinerung)
 export const bildReady = (game) => bildGames(game).some((g) => bildIdx[g]?.ix);
 let hcv = null, hctx = null;
-// src: Video/Canvas/Bild, r: Ausschnitt {sx, sy, sw, sh} (Rahmen mit Rand). Nur bereits geladene Indizes werden genutzt.
+const SCAN_W = 220; // Breite des kleinen Suchbilds (Kartenrand + Fingerabdruck); klein = schnell
+// src: Video/Canvas/Bild, r: Rahmen-Ausschnitt {sx, sy, sw, sh}. Nur bereits geladene Indizes werden genutzt.
+// Sucht die Karte etwas großzügiger als der Rahmen (sie liegt selten genau darin), zieht sie gerade und vergleicht.
+// Ergebnis zusätzlich: quad = gefundene Kartenecken im Quellbild (für die Texterkennung auf der geraden Karte).
 export async function matchImage(src, r, game) {
-  if (!hcv) { hcv = document.createElement('canvas'); hcv.width = W; hcv.height = H; hctx = hcv.getContext('2d', { willReadFrequently: true }); hctx.imageSmoothingQuality = 'high'; }
-  // Graubilder je Ausschnitt nur einmal berechnen, auch wenn mehrere Spiele durchsucht werden
-  const grayMemo = new Map();
-  const getGray = (b) => { const k = b.map((v) => Math.round(v)).join(','); let g = grayMemo.get(k); if (!g) { const [x, y, w, h] = b; hctx.drawImage(src, r.sx + x, r.sy + y, w, h, 0, 0, W, H); g = toGray(hctx.getImageData(0, 0, W, H).data, 4); grayMemo.set(k, g); } return g; };
+  const vw = r.vw || src.videoWidth || src.naturalWidth || src.width, vh = r.vh || src.videoHeight || src.naturalHeight || src.height;
+  const mx = r.sw * 0.14, my = r.sh * 0.1;
+  const ex = Math.max(0, r.sx - mx), ey = Math.max(0, r.sy - my);
+  const ew = Math.min(vw, r.sx + r.sw + mx) - ex, eh = Math.min(vh, r.sy + r.sh + my) - ey;
+  const sw = SCAN_W, sh = Math.round((SCAN_W * eh) / ew), k = sw / ew;
+  if (!hcv) { hcv = document.createElement('canvas'); hctx = hcv.getContext('2d', { willReadFrequently: true }); }
+  if (hcv.width !== sw || hcv.height !== sh) { hcv.width = sw; hcv.height = sh; }
+  hctx.imageSmoothingQuality = 'high';
+  hctx.drawImage(src, ex, ey, ew, eh, 0, 0, sw, sh);
+  const px = hctx.getImageData(0, 0, sw, sh).data;
+  const inner = [(r.sx - ex) * k, (r.sy - ey) * k, r.sw * k, r.sh * k];
+  const games = bildGames(game).filter((g) => { if (bildIdx[g]?.ix) return true; loadBildIndex(g).catch(() => {}); return false; });
+  if (!games.length) return null;
+  const regions = Object.fromEntries(games.map((g) => [g, bildIdx[g].ix.region || regionOf(g)]));
+  let out = null;
+  const inWorker = games.filter((g) => wGames.has(g));
+  if (inWorker.length) out = await (workerScan({ type: 'scan', games: inWorker, px: new Uint8ClampedArray(px), w: sw, h: sh, inner, regions }) || Promise.resolve(null)).catch(() => null);
+  out = out || {};
+  const rest = games.filter((g) => !out[g]);
+  if (rest.length) { const fr = prepareFrame(px, sw, sh, inner); for (const g of rest) out[g] = scanIndex(fr, bildIdx[g].ix, regions[g]); }
   const res = [];
-  for (const g of bildGames(game)) {
-    const ix = bildIdx[g]?.ix; if (!ix) { loadBildIndex(g).catch(() => {}); continue; }
-    const top = await matchCrop(ix, getGray, r.sw, r.sh, ix.region || regionOf(g), workerSearch(g));
+  for (const g of games) {
+    const ix = bildIdx[g].ix, o = out[g]; const top = o?.top || [];
     const b = top[0]; if (!b) continue;
     const name = ix.names[ix.ni[b.i]];
     const other = top.find((x) => ix.names[ix.ni[x.i]] !== name);
     res.push({ game: g, id: ix.ids[b.i], name, d: b.d, gap: other ? other.d - b.d : 64, alts: top.filter((x) => x.i !== b.i && ix.names[ix.ni[x.i]] === name).slice(0, 6).map((x) => ix.ids[x.i]),
-      cands: top.slice(0, 10).map((x) => ({ id: ix.ids[x.i], name: ix.names[ix.ni[x.i]], d: x.d })) });
+      cands: top.slice(0, 10).map((x) => ({ id: ix.ids[x.i], name: ix.names[ix.ni[x.i]], d: x.d })),
+      found: !!o.found, quad: o.quad ? o.quad.map(([x, y]) => [ex + x / k, ey + y / k]) : null });
   }
   if (!res.length) return null;
   res.sort((a, b) => a.d - b.d);
