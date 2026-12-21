@@ -5,7 +5,7 @@ import { prepareFrame, scanIndex } from './bildscan.js';
 const idx = {};
 self.onmessage = (e) => {
   const m = e.data;
-  if (m.type === 'load') { idx[m.game] = { hashes: m.hashes, n: m.hashes.length / WORDS }; return; }
+  if (m.type === 'load') { idx[m.game] = { hashes: m.hashes, n: m.hashes.length / WORDS, cols: m.cols || null }; return; }
   if (m.type === 'search') { // alte Schnittstelle (nur grobe Suche)
     const ix = idx[m.game];
     self.postMessage({ id: m.id, top: ix ? search(ix, m.qs, m.k) : null });

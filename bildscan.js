@@ -7,7 +7,7 @@
 // 3. grobe Suche über alle Karten, dann Feinsuche um die beste Lage nur gegen die besten Kandidaten
 
 import { W, H, WORDS, BITS, toGray, hashGray, search, popcount, boxes } from './bildhash.js';
-import { findCards, warpGray, jitterQuads, flipQuad } from './kartenrand.js';
+import { findCards, warpGray, jitterQuads, flipQuad, homography } from './kartenrand.js';
 
 export function grayChroma(px, w, h) {
   const g = new Float32Array(w * h), c = new Float32Array(w * h);
@@ -28,7 +28,7 @@ function cropGray(gray, sw, sh, [x, y, w, h], region) {
 export function prepareFrame(px, w, h, inner) {
   const { g, c } = grayChroma(px, w, h);
   const quads = findCards(g, w, h, 5, c);
-  return { g, w, h, inner, quads };
+  return { g, w, h, inner, quads, px };
 }
 
 // Ecken um den Mittelpunkt skalieren (Karte in einer Hülle: gefunden wird oft der Hüllenrand, die Karte ist 3–7 % kleiner)
@@ -70,7 +70,11 @@ export function scanIndex(fr, index, region, k = 8) {
     let best = d; const oo = i * WORDS;
     for (const q of fq) { let dd = 0; for (let w = 0; w < WORDS && dd < best; w++) dd += popcount(index.hashes[oo + w] ^ q[w]); if (dd < best) best = dd; }
     return { i, d: best };
-  }).sort((a, b) => a.d - b.d);
+  });
+  // Index mit Farben (Basis-Energien): gleiche Gestaltung, nur die Farbe verrät den Typ -> Farbabstand dazurechnen
+  const cols = index.c || index.cols;
+  if (cols) { const cc = centerColor(fr, quad); if (cc) for (const t of top) t.d += colorPenalty(cc, cols[t.i]); }
+  top.sort((a, b) => a.d - b.d);
   // found: die beste Lage stammt vom gefundenen Kartenrand (nicht von den festen Ausschnitten)
   return { top, quad, found: edge[bi], lowTex };
 }

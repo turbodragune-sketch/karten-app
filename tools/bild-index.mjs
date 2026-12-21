@@ -41,6 +41,14 @@ export async function grayOf(buf) {
   return toGray(data, 3);
 }
 
+// mittlere Farbe der Kartenmitte (wie bildscan.js CENTER), für Energien
+export async function centerColor(buf) {
+  const { data } = await sharp(buf).removeAlpha().resize(W, H, { fit: 'fill' }).raw().toBuffer({ resolveWithObject: true });
+  let r = 0, g = 0, b = 0, n = 0;
+  for (let y = Math.round(H * 0.3); y < Math.round(H * 0.6); y++) for (let x = Math.round(W * 0.3); x < Math.round(W * 0.7); x++) { const o = (y * W + x) * 3; r += data[o]; g += data[o + 1]; b += data[o + 2]; n++; }
+  return [Math.round(r / n), Math.round(g / n), Math.round(b / n)];
+}
+
 // ---------- Kartenlisten: [{ id, name, img }] ----------
 export const SOURCES = {
   async pokemon() {
@@ -98,22 +106,23 @@ async function buildGame(game, budget) {
   const cards = await SOURCES[game]();
   let prev = null; try { prev = decodeIndex(await json(PREV + game + '.json')); } catch {}
   const old = new Map();
-  if (prev && JSON.stringify(prev.region) === JSON.stringify(region)) prev.ids.forEach((id, i) => old.set(id, prev.hashes.slice(i * WORDS, (i + 1) * WORDS)));
+  const withCol = game === 'pkenergie'; // Energien unterscheiden sich fast nur in der Farbe: mittlere Farbe der Kartenmitte mitspeichern
+  if (prev && !withCol && JSON.stringify(prev.region) === JSON.stringify(region)) prev.ids.forEach((id, i) => old.set(id, prev.hashes.slice(i * WORDS, (i + 1) * WORDS)));
   const todo = cards.filter((c) => !old.has(c.id)).slice(0, budget);
-  const fresh = new Map(); let fail = 0;
+  const fresh = new Map(), cols = new Map(); let fail = 0;
   const conc = CONC[game] || 24;
   await pool(todo, conc, async (c) => {
     if (conc < 10) await sleep(300);
     const b = await bytes(c.img); if (!b) { fail++; return; }
-    try { fresh.set(c.id, hashGray(await grayOf(b), region)); } catch { fail++; }
+    try { fresh.set(c.id, hashGray(await grayOf(b), region)); if (withCol) cols.set(c.id, await centerColor(b)); } catch { fail++; }
   });
-  const ids = [], names = [], ni = [], hs = []; const nameIdx = new Map();
+  const ids = [], names = [], ni = [], hs = [], cs = []; const nameIdx = new Map();
   for (const c of cards) {
     const h = old.get(c.id) || fresh.get(c.id); if (!h) continue;
     if (!nameIdx.has(c.name)) { nameIdx.set(c.name, names.length); names.push(c.name); }
-    ids.push(c.id); ni.push(nameIdx.get(c.name)); hs.push(h);
+    ids.push(c.id); ni.push(nameIdx.get(c.name)); hs.push(h); if (withCol) cs.push(cols.get(c.id) || [128, 128, 128]);
   }
-  const data = { v: 1, game, region, updatedAt: new Date().toISOString(), ids, names, ni, h: Buffer.from(encodeHashes(hs)).toString('base64') };
+  const data = { v: 1, game, region, updatedAt: new Date().toISOString(), ids, names, ni, h: Buffer.from(encodeHashes(hs)).toString('base64'), ...(withCol ? { c: cs } : {}) };
   await writeFile(join(OUT, game + '.json'), JSON.stringify(data));
   console.log(`${game}: ${ids.length}/${cards.length} Karten (neu ${fresh.size}, Fehler ${fail})`);
   return { count: ids.length, total: cards.length, used: todo.length };

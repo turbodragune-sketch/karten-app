@@ -572,7 +572,7 @@ function getBildWorker() {
   }
   return bWorker || null;
 }
-function workerSend(game, ix) { const w = getBildWorker(); if (w && !wGames.has(game)) { w.postMessage({ type: 'load', game, hashes: ix.hashes.slice() }); wGames.add(game); } }
+function workerSend(game, ix) { const w = getBildWorker(); if (w && !wGames.has(game)) { w.postMessage({ type: 'load', game, hashes: ix.hashes.slice(), cols: ix.c || null }); wGames.add(game); } }
 // kompletter Bildabgleich im Worker; null = Worker nicht verfügbar oder noch mit dem letzten Bild beschäftigt.
 // Immer nur ein Bild gleichzeitig: Ist das Handy mal langsam, stauen sich sonst Aufträge im Worker, und
 // nach einer Zeitüberschreitung rechnete früher der Vordergrund zusätzlich mit (die App wurde immer zäher).
