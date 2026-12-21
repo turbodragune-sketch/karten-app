@@ -5,6 +5,7 @@
 import { recognizeFree, findCards, searchByName, warmup, preloadIndex, preloadBild, preloadKdb, idsForNames, bildReady, isNative, matchImage, cardFromId, sim, GAME_LABELS, SUPPORTED } from './erkennung.js';
 import { t, setLang, getLang, detectLang, applyI18n, locale, LANGUAGES } from './i18n.js';
 import { Kamera, sample, sharpness, motion } from './kamera.js';
+import { warpRgba } from './kartenrand.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -538,6 +539,27 @@ function cropFrom(src, r, minH = 1400) {
   return c;
 }
 
+// Karte gerade gezogen in hoher Auflösung (für Texterkennung und Kartenbild), wenn der Bildabgleich gerade
+// die vier Kartenecken gefunden hat und die Karte seitdem ruhig liegt. Sonst null.
+function cardCanvas(hgt = 1300) {
+  const v = liveUi.video, q = live.quad;
+  if (!q || performance.now() - live.quadAt > 900 || live.quadAt < live.stableSince) return null;
+  const xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs)) - 2), y0 = Math.max(0, Math.floor(Math.min(...ys)) - 2);
+  const x1 = Math.min(v.videoWidth, Math.ceil(Math.max(...xs)) + 2), y1 = Math.min(v.videoHeight, Math.ceil(Math.max(...ys)) + 2);
+  const bw = x1 - x0, bh = y1 - y0; if (bw < 40 || bh < 40) return null;
+  const k = Math.min(2, (hgt * 1.15) / bh); // Quelle etwa so groß wie das Ziel (Videobild höchstens 2× vergrößern)
+  const c = document.createElement('canvas'); c.width = Math.round(bw * k); c.height = Math.round(bh * k);
+  const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high';
+  g.drawImage(v, x0, y0, bw, bh, 0, 0, c.width, c.height);
+  const W2 = Math.round((hgt * 63) / 88);
+  const im = warpRgba(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height, q.map(([x, y]) => [(x - x0) * k, (y - y0) * k]), W2, hgt);
+  if (!im) return null;
+  const out = document.createElement('canvas'); out.width = W2; out.height = hgt;
+  out.getContext('2d').putImageData(new ImageData(im.data, W2, hgt), 0, 0);
+  return out;
+}
+
 async function startLive() {
   if (live.cam) return;
   if (!navigator.mediaDevices?.getUserMedia) { setStatus(t('live.noCam'), true); return; }
@@ -618,8 +640,8 @@ function liveTick() {
   if (mo > 10) { if (live.needsMotion) live.searchSince = now; live.stableSince = now; live.best = null; live.needsMotion = false; }
   // gemerkte Kategorie wieder freigeben, wenn darin länger nichts gefunden wird (andere Kartenart vor der Kamera)
   if (autoGame && !live.needsMotion && now - live.searchSince > AUTO_RELEASE_MS) { autoGame = null; live.searchSince = now; updateGameNow(); preloadBild('auto'); }
-  // nur das schärfste ruhige Bild der letzten Augenblicke merken
-  if (!live.best || sh > live.best.sharp * 1.05) live.best = { sharp: sh, canvas: cropFrom(v, r), r };
+  // nur das schärfste ruhige Bild der letzten Augenblicke merken (erst kurz bevor die Texterkennung es braucht: spart Rechenzeit)
+  if ((isNative() || now - live.stableSince > 600 || !bildReady(scanGame())) && (!live.best || sh > live.best.sharp * 1.05)) live.best = { sharp: sh, canvas: cropFrom(v, r), r };
   // Bildabgleich: sehr schnell, läuft öfter als die Texterkennung
   if (!live.hashBusy && !live.needsMotion && now - (live.lastHash || 0) > 220 && now - live.stableSince > 150) hashStep(r);
   if (live.busy) return;
@@ -633,9 +655,10 @@ function liveTick() {
   if (stable < 400 && now - live.lastOcr < 2500) { if (!live.card && now - live.lastOcr > 1500) hint(t('live.hold')); return; }
   if (now - live.lastOcr < 650) return;
   const best = live.best; live.best = null;
+  if (!best) return;
   // nach zwei Fehlversuchen ein echtes Foto in voller Auflösung (wie bei „Foto“)
   if (!live.card && live.fails >= 2 && live.fails % 2 === 0 && live.cam.capture) runPhoto();
-  else runOcr(best.canvas, false);
+  else runOcr(cardCanvas() || best.canvas, false);
 }
 
 // Schwellen für den Bildabgleich (512 Bit): Abstand zum besten Treffer und Vorsprung vor dem nächsten anderen Namen
@@ -646,6 +669,7 @@ async function hashStep(r) {
     const m = await matchImage(liveUi.video, r, scanGame());
     if (!m || !live.cam || live.sheet) return;
     live.lastM = m; live.lastMAt = performance.now(); // für Text + Bild
+    if (m.found && m.quad) { live.quad = m.quad; live.quadAt = live.lastMAt; } // Kartenecken für die Texterkennung
     const ok = m.d <= HASH_OK.d && m.gap >= HASH_OK.gap;
     const sure = m.d <= HASH_SURE.d && m.gap >= HASH_SURE.gap;
     const hk = m.game + '|' + m.id;
@@ -663,7 +687,7 @@ async function showFromHash(m, hk, method = 'bild') {
   // Name sofort zeigen, Details und Preis folgen
   const quickCard = { game: m.game, gameLabel: GAME_LABELS[m.game], name: m.name, _hid: hk, _key: hk };
   live.card = quickCard;
-  const r = guideRect(); const shot = r ? cropFrom(liveUi.video, r, 700) : null;
+  const r = guideRect(); const shot = cardCanvas(700) || (r ? cropFrom(liveUi.video, r, 700) : null);
   current = { t: { start: live.searchSince, method, found: performance.now() }, card: quickCard, prices: null, loadingPrices: true, image: shot ? shot.toDataURL('image/jpeg', 0.85) : '', thumb: shot ? toJpeg(shot, 360, 0.75) : '', candidates: [] };
   renderPriceTag();
   const full = await cardFromId(m.game, m.id, getLang() === 'de' ? 'de' : 'en').catch(() => null);
@@ -685,7 +709,8 @@ async function runOcr(canvas, isPhoto) {
     if (!live.cam) return;
     if (!isPhoto && (await textPlusImage(r))) return;
     const best = r.candidates[0];
-    if (!best || best.score < (isPhoto ? 0.6 : 0.75)) {
+    // nur klar gelesene Namen/Codes zählen (ein ungefähr ähnlicher Name führte zu falschen Karten)
+    if (!best || best.score < (isPhoto ? 0.72 : 0.82)) {
       live.fails++;
       if (live.fails % 2 === 1) live.cam.refocus(); // Autofokus neu anstoßen
       if (live.fails === 4 && !live.card) { hint(t('live.blurTip')); return; }
@@ -698,7 +723,7 @@ async function runOcr(canvas, isPhoto) {
     if (isPhoto && live.refine) live.refine = null;
     live.hits = key === live.lastKey ? live.hits + 1 : 1; live.lastKey = key;
     // sofort bei sehr sicherem Treffer oder Foto, sonst nach zweimal gleichem Ergebnis
-    if (best.score >= 0.9 || isPhoto || live.hits >= 2) {
+    if (best.score >= 0.93 || (isPhoto && best.score >= 0.8) || live.hits >= 2) {
       live.fails = 0; live.okAt = Date.now(); live.needsMotion = true;
       liveUi.guide.classList.add('ok'); hint('');
       if (!live.card || live.card._key !== key) {
