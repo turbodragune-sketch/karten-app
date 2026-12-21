@@ -29,7 +29,7 @@ const ALL = ['pokemon', 'mtg', 'yugioh', ...DATA_GAMES];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function json(url) { for (let i = 0; i < 3; i++) { try { return await json1(url); } catch (e) { if (i === 2 || !/^(429|5\d\d) /.test(e.message)) throw e; await sleep(5000 * (i + 1)); } } }
 async function json1(url) { const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' } }); if (!r.ok) throw new Error(`${r.status} ${url}`); return r.json(); }
-async function bytes(url) {
+export async function bytes(url) {
   for (let i = 0; i < 3; i++) {
     try { const r = await fetch(url, { headers: { 'User-Agent': UA } }); if (r.status === 404) return null; if (!r.ok) throw new Error(r.status); return Buffer.from(await r.arrayBuffer()); }
     catch { await sleep(500 * (i + 1)); }
@@ -42,7 +42,7 @@ export async function grayOf(buf) {
 }
 
 // ---------- Kartenlisten: [{ id, name, img }] ----------
-const SOURCES = {
+export const SOURCES = {
   async pokemon() {
     const list = await json('https://api.tcgdex.net/v2/en/cards');
     return list.filter((c) => c.image).map((c) => ({ id: c.id, name: c.name, img: c.image + '/low.jpg' }));
