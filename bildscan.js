@@ -7,7 +7,7 @@
 // 3. grobe Suche über alle Karten, dann Feinsuche um die beste Lage nur gegen die besten Kandidaten
 
 import { W, H, WORDS, BITS, toGray, hashGray, search, popcount, boxes } from './bildhash.js';
-import { findCards, warpGray, jitterQuads, flipQuad } from './kartenrand.js';
+import { findCards, warpGray, jitterQuads, flipQuad, homography } from './kartenrand.js';
 
 export function grayChroma(px, w, h) {
   const g = new Float32Array(w * h), c = new Float32Array(w * h);
@@ -28,7 +28,7 @@ function cropGray(gray, sw, sh, [x, y, w, h], region) {
 export function prepareFrame(px, w, h, inner) {
   const { g, c } = grayChroma(px, w, h);
   const quads = findCards(g, w, h, 5, c);
-  return { g, w, h, inner, quads };
+  return { g, w, h, inner, quads, px };
 }
 
 // Ecken um den Mittelpunkt skalieren (Karte in einer Hülle: gefunden wird oft der Hüllenrand, die Karte ist 3–7 % kleiner)
@@ -47,6 +47,26 @@ function queriesFor(fr, region) {
   const bx = boxes(iw, ih).filter((_, k) => fr.quads.length ? k % 3 === 1 : true); // mit Rand: 9 statt 27
   for (const [x, y, bw, bh] of bx) add([[ix + x, iy + y], [ix + x + bw, iy + y], [ix + x + bw, iy + y + bh], [ix + x, iy + y + bh]], false);
   return { qs, src, edge };
+}
+
+// mittlere Farbe der Kartenmitte (30–70 % breit, 30–60 % hoch) im Kamerabild, über die Kartenecken entzerrt
+function centerColor(fr, quad) {
+  const m = homography(quad, W, H); if (!m || !fr.px) return null;
+  let r = 0, g = 0, b = 0, n = 0;
+  for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) {
+    const u = W * (0.3 + 0.4 * (i + 0.5) / 8), v = H * (0.3 + 0.3 * (j + 0.5) / 8), z = m[6] * u + m[7] * v + 1;
+    const x = Math.round((m[0] * u + m[1] * v + m[2]) / z), y = Math.round((m[3] * u + m[4] * v + m[5]) / z);
+    if (x < 0 || y < 0 || x >= fr.w || y >= fr.h) continue;
+    const o = (y * fr.w + x) * 4; r += fr.px[o]; g += fr.px[o + 1]; b += fr.px[o + 2]; n++;
+  }
+  return n ? [r / n, g / n, b / n] : null;
+}
+// Farbabstand unabhängig von der Helligkeit des Raums: Farbanteile + relative Helligkeit
+function colorPenalty(a, b) {
+  const sa = a[0] + a[1] + a[2] + 1, sb = b[0] + b[1] + b[2] + 1;
+  const dc = Math.hypot(a[0] / sa - b[0] / sb, a[1] / sa - b[1] / sb, a[2] / sa - b[2] / sb);
+  const dl = Math.abs(Math.log(sa / sb));
+  return Math.round(350 * dc + 45 * dl);
 }
 
 // Fingerabdrücke fast ohne Struktur (glatte Fläche, leere Tischplatte) passen zufällig zu schlichten Karten: weglassen
@@ -70,7 +90,11 @@ export function scanIndex(fr, index, region, k = 8) {
     let best = d; const oo = i * WORDS;
     for (const q of fq) { let dd = 0; for (let w = 0; w < WORDS && dd < best; w++) dd += popcount(index.hashes[oo + w] ^ q[w]); if (dd < best) best = dd; }
     return { i, d: best };
-  }).sort((a, b) => a.d - b.d);
+  });
+  // Index mit Farben (Basis-Energien): gleiche Gestaltung, nur die Farbe verrät den Typ -> Farbabstand dazurechnen
+  const cols = index.c || index.cols;
+  if (cols) { const cc = centerColor(fr, quad); if (cc) for (const t of top) t.d += colorPenalty(cc, cols[t.i]); }
+  top.sort((a, b) => a.d - b.d);
   // found: die beste Lage stammt vom gefundenen Kartenrand (nicht von den festen Ausschnitten)
   return { top, quad, found: edge[bi], lowTex };
 }

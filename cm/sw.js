@@ -1,5 +1,5 @@
 // Offline-Cache für die App-Hülle des Cardmarket-Scanners (Netzwerk zuerst). Eigener Bereich: nur Ordner cm/.
-const C = 'cmscan-v10';
+const C = 'cmscan-v11';
 const SHELL = ['./', './index.html', './style.css', './app.js', './erkennung.js', './i18n.js', './kamera.js', './bildhash.js', './kartenrand.js', './sammlung.js', './bildscan.js', './preis.js', './bildsuche.worker.js', './manifest.webmanifest', './icon.svg'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(C).then((c) => c.addAll(SHELL).catch(() => {})).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));

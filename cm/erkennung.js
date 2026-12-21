@@ -610,7 +610,7 @@ function getWorker3() {
   }
   return worker || null;
 }
-function workerSend(game, ix) { const w = getWorker3(); if (w && !wGames.has(game)) { w.postMessage({ type: 'load', game, hashes: ix.hashes.slice() }); wGames.add(game); } }
+function workerSend(game, ix) { const w = getWorker3(); if (w && !wGames.has(game)) { w.postMessage({ type: 'load', game, hashes: ix.hashes.slice(), cols: ix.c || null }); wGames.add(game); } }
 // kompletter Bildabgleich im Worker; null = Worker nicht verfügbar oder noch mit dem letzten Bild beschäftigt.
 // Immer nur ein Bild gleichzeitig: Ist das Handy mal langsam, stauen sich sonst Aufträge im Worker, und
 // nach einer Zeitüberschreitung rechnete früher der Vordergrund zusätzlich mit (die App wurde immer zäher).
@@ -634,7 +634,8 @@ export function loadBildIndex(game) {
   }
   return bildIdx[game].p;
 }
-export const bildGames = (game) => (game && game !== 'auto' ? [game] : GAMES4);
+// Basis-Energien haben einen eigenen kleinen Index (pkenergie), der bei Pokémon immer mitläuft
+export const bildGames = (game) => (game && game !== 'auto' ? (game === 'pokemon' ? ['pokemon', 'pkenergie'] : [game]) : [...GAMES4, 'pkenergie']);
 // Bild-Index für diese Kartenart schon geladen? Dann kommt die Erkennung über das Bild, nicht über den Text
 export const bildReady = (game) => bildGames(game).some((g) => bildIdx[g]?.ix);
 export function preloadBild(game) { for (const g of bildGames(game)) loadBildIndex(g).catch(() => {}); }
@@ -675,7 +676,7 @@ export async function matchImage(src, r, game) {
     const b = top[0]; if (!b) continue;
     const name = ix.names[ix.ni[b.i]];
     const other = top.find((x) => ix.names[ix.ni[x.i]] !== name);
-    res.push({ game: g, id: ix.ids[b.i], name, d: b.d, gap: other ? other.d - b.d : 64, alts: top.filter((x) => x.i !== b.i && ix.names[ix.ni[x.i]] === name).slice(0, 6).map((x) => ix.ids[x.i]),
+    res.push({ game: g === 'pkenergie' ? 'pokemon' : g, id: ix.ids[b.i], name, d: b.d, gap: other ? other.d - b.d : 64, alts: top.filter((x) => x.i !== b.i && ix.names[ix.ni[x.i]] === name).slice(0, 6).map((x) => ix.ids[x.i]),
       cands: top.slice(0, 10).map((x) => ({ id: ix.ids[x.i], name: ix.names[ix.ni[x.i]], d: x.d })),
       found: !!o.found, quad: o.quad ? o.quad.map(([x, y]) => [ex + x / k, ey + y / k]) : null });
   }
@@ -684,7 +685,8 @@ export async function matchImage(src, r, game) {
   if (lowTex) res.forEach((x) => { x.lowTex = true; });
   res.sort((a, b) => a.d - b.d);
   const best = res[0];
-  if (res[1]) best.gap = Math.min(best.gap, res[1].d - best.d);
+  // Vorsprung auch gegenüber den anderen Indizes, aber nur gegen einen anderen Namen (Energie steht in zwei Indizes)
+  const other2 = res.slice(1).find((x) => x.name !== best.name); if (other2) best.gap = Math.min(best.gap, other2.d - best.d);
   return best;
 }
 // Vollständige Kartendaten zu einem Bildtreffer
