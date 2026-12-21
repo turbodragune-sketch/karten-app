@@ -22,4 +22,4 @@ jobs:
           node-version: 22
       - run: npm i --no-save sharp
       - name: Scan-Test
-        run: node tools/scan-test.mjs ${{ github.event.inputs.anzahl || 40 }} pokemon mtg yugioh onepiece lorcana
+        run: node tools/scan-test.mjs ${{ github.event.inputs.anzahl || 40 }} pokemon mtg yugioh onepiece lorcana pkenergie

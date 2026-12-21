@@ -15,6 +15,8 @@ export const REGIONS = {
   pokemonjp: [0.08, 0.1, 0.92, 0.52],
   mtg: [0.08, 0.11, 0.92, 0.56],
   yugioh: [0.12, 0.18, 0.88, 0.69],
+  // Pokémon-Basis-Energien: fast nur Symbol und Rahmen -> ganze Karte vergleichen (eigener kleiner Index)
+  pkenergie: [0.05, 0.05, 0.95, 0.95],
   default: [0.06, 0.08, 0.94, 0.62],
 };
 export const regionOf = (game) => REGIONS[game] || REGIONS.default;

@@ -24,7 +24,7 @@ const MAX_NEW = Number(process.env.MAX_NEW || 300000);
 const CONC = { yugioh: 6 };
 const UA = 'KartenApp-BildIndex/0.1';
 const DATA_GAMES = ['onepiece', 'lorcana', 'digimon', 'fab', 'swu', 'dbsfw', 'weiss', 'riftbound', 'gundam', 'unionarena', 'vanguard'];
-const ALL = ['pokemon', 'mtg', 'yugioh', ...DATA_GAMES];
+const ALL = ['pokemon', 'pkenergie', 'mtg', 'yugioh', ...DATA_GAMES];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function json(url) { for (let i = 0; i < 3; i++) { try { return await json1(url); } catch (e) { if (i === 2 || !/^(429|5\d\d) /.test(e.message)) throw e; await sleep(5000 * (i + 1)); } } }
@@ -46,6 +46,15 @@ export const SOURCES = {
   async pokemon() {
     const list = await json('https://api.tcgdex.net/v2/en/cards');
     return list.filter((c) => c.image).map((c) => ({ id: c.id, name: c.name, img: c.image + '/low.jpg' }));
+  },
+  // Basis-Energien: TCGdex hat für neue Energie-Sets (sve, mee) keine Bilder -> Bild von images.pokemontcg.io (frei)
+  async pkenergie() {
+    const list = await json('https://api.tcgdex.net/v2/en/cards');
+    const basic = /^(Basic )?(Grass|Fire|Water|Lightning|Psychic|Fighting|Darkness|Metal|Fairy) Energy$/;
+    return list.filter((c) => basic.test(c.name) && !/^tk-/.test(c.id)).map((c) => {
+      const i = c.id.lastIndexOf('-'), set = c.id.slice(0, i), num = String(Number(c.localId ?? c.id.slice(i + 1)));
+      return { id: c.id, name: c.name.replace(/^Basic /, ''), img: c.image ? c.image + '/low.jpg' : `https://images.pokemontcg.io/${set}/${num}.png` };
+    });
   },
   async mtg() {
     // Liste aller Bulk-Dateien holen und die mit einem Bild je Artwork nehmen
