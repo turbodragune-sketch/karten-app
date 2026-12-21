@@ -698,12 +698,12 @@ function liveTick() {
   if (!live.hashBusy && !live.needsMotion && now - (live.lastHash || 0) > 220 && now - live.stableSince > 150) hashStep(r);
   if (live.busy) return;
   // Sprache noch unbekannt: bis zu 4 weitere kurze Leseversuche, solange die Karte ruhig liegt
-  if (live.card?._hid && live.card.game && !live.card.language && (live.card._langTries || 0) < 4 && !live.sheet && now - (live.card._langAt || 0) > 1200 && now - live.stableSince > 300) { langRead(live.card); return; }
+  if (live.card?._hid && live.card.game && !live.card.language && (live.card._langTries || 0) < 2 && !live.sheet && now - (live.card._langAt || 0) > 1200 && now - live.stableSince > 300) { langRead(live.card); return; }
   const stable = now - live.stableSince;
   if (live.needsMotion) return; // Karte ist erkannt und liegt still: nichts mehr lesen (früher alle 5 s erneut, kostete Tempo und Akku)
   // Bild zuerst: solange der Bildabgleich die Karte noch finden kann, keine langsame Texterkennung
   // gilt auch für jede weitere Karte (vorher nur für die erste: danach lief die Texterkennung sofort mit und bremste)
-  if (stable < 1800 && bildReady(scanGame())) return;
+  if (stable < 1200 && bildReady(scanGame())) return;
   if (stable < 400 && now - live.lastOcr < 2500) { if (!live.card && now - live.lastOcr > 1500) hint(t('live.hold')); return; }
   // Text ist nur Ersatz: läuft der Bildabgleich, höchstens alle 1,5 s lesen, damit er genug Rechenzeit behält
   if (now - live.lastOcr < (!false && bildReady(scanGame()) ? 1500 : 650)) return;
@@ -716,6 +716,8 @@ function liveTick() {
 
 // Schwellen für den Bildabgleich (512 Bit): Abstand zum besten Treffer und Vorsprung vor dem nächsten anderen Namen
 const HASH_SURE = { d: 110, gap: 40 }, HASH_OK = { d: 150, gap: 24 };
+// schwach, aber dreimal hintereinander dieselbe Karte (Hülle mit Glanz, dunkle Karte): zählt auch
+const HASH_WEAK = { d: 160, gap: 20 };
 async function hashStep(r) {
   live.hashBusy = true; live.lastHash = performance.now();
   try {
@@ -730,8 +732,10 @@ async function hashStep(r) {
     if (ok) live.edgeMiss = 0;
     else if (autoGame && m.found && ++live.edgeMiss >= 8) { live.edgeMiss = 0; autoGame = null; live.searchSince = performance.now(); updateGameNow(); preloadBild('auto'); }
     const hk = m.game + '|' + m.id;
-    live.hashHits = ok && hk === live.hashKey ? (live.hashHits || 0) + 1 : ok ? 1 : 0; live.hashKey = hk;
-    if (!(sure || live.hashHits >= 2)) return;
+    live.hashHits = ok && hk === live.hashKey ? (live.hashHits || 0) + 1 : ok ? 1 : 0;
+    const weak = m.found && m.d <= HASH_WEAK.d && m.gap >= HASH_WEAK.gap; // nur mit gefundenem Kartenrand
+    live.weakHits = weak && hk === live.hashKey ? (live.weakHits || 0) + 1 : weak ? 1 : 0; live.hashKey = hk;
+    if (!(sure || live.hashHits >= 2 || live.weakHits >= 3)) return;
     if (live.card?._hid === hk) { live.okAt = Date.now(); return; }
     await showFromHash(m, hk);
   } catch (e) { console.warn('Bildabgleich', e); }
@@ -834,12 +838,45 @@ async function langRead(card) {
   finally { live.busy = false; }
 }
 
+const ENERGY_WORDS = { feuer: 'Fire', fire: 'Fire', wasser: 'Water', water: 'Water', pflanze: 'Grass', pflanzen: 'Grass', grass: 'Grass', elektro: 'Lightning', lightning: 'Lightning', psycho: 'Psychic', psychic: 'Psychic', kampf: 'Fighting', fighting: 'Fighting', finsternis: 'Darkness', darkness: 'Darkness', metall: 'Metal', metal: 'Metal', fee: 'Fairy', fairy: 'Fairy' };
+// Energietyp aus der Farbe der Kartenmitte (dort sitzt das große Symbol)
+function energyColor(canvas) {
+  const c = document.createElement('canvas'); c.width = 24; c.height = 24;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(canvas, canvas.width * 0.25, canvas.height * 0.25, canvas.width * 0.5, canvas.height * 0.4, 0, 0, 24, 24);
+  const d = g.getImageData(0, 0, 24, 24).data; let r = 0, gg = 0, b = 0;
+  for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
+  const n = d.length / 4; r /= n; gg /= n; b /= n;
+  const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), l = (mx + mn) / 2, sat = mx ? (mx - mn) / mx : 0;
+  if (l < 55) return 'Darkness';
+  if (sat < 0.18) return 'Metal';
+  let h = mx === r ? ((gg - b) / (mx - mn)) % 6 : mx === gg ? (b - r) / (mx - mn) + 2 : (r - gg) / (mx - mn) + 4; h = (h * 60 + 360) % 360;
+  if (h < 18 || h >= 340) return 'Fire';
+  if (h < 42) return 'Fighting';
+  if (h < 70) return 'Lightning';
+  if (h < 165) return 'Grass';
+  if (h < 250) return 'Water';
+  if (h < 300) return 'Psychic';
+  return 'Fairy';
+}
+async function energyFallback(r, canvas) {
+  const g = settings.game; // feste Kartenart (bei „Automatisch“ immer prüfen)
+  if ((g && g !== 'auto' && g !== 'pokemon') || !/energ(ie|y)/i.test(r.ocrText || '') || r.candidates[0]?.score >= 0.9) return;
+  const w = (r.ocrText.match(/(feuer|fire|wasser|water|pflanzen?|grass|elektro|lightning|psycho|psychic|kampf|fighting|finsternis|darkness|metall|metal|fee|fairy)[\s-]*energ/i) || [])[1];
+  const type = w ? ENERGY_WORDS[w.toLowerCase()] : energyColor(canvas);
+  const c = await searchByName(type + ' Energy', 'pokemon').catch(() => []);
+  const hit = c.find((x) => /energ/i.test(x.card.nameEn || x.card.name));
+  if (hit) r.candidates = [{ card: hit.card, score: 0.95 }, ...r.candidates];
+}
+
 async function runOcr(canvas, isPhoto) {
   live.busy = true; live.lastOcr = performance.now();
   try {
     const r = await recognizeFree(canvas, { game: scanGame(), sharpen: !isPhoto, fast: !isPhoto, onProgress: (p, s) => { if (p == null && s === 'loading language traineddata') hint(t('live.loadOcr')); } });
     if (!live.cam) return;
     if (!isPhoto && (await textPlusImage(r))) return;
+    // Pokémon-Basis-Energie: auf der Karte steht oft nur „Energie“ und ein Symbol -> Typ aus Text oder Farbe
+    await energyFallback(r, canvas);
     const best = r.candidates[0];
     // nur klar gelesene Namen/Codes zählen (vorher reichte ein ungefähr ähnlicher Name: dann kamen falsche Karten)
     if (!best || best.score < (isPhoto ? 0.72 : 0.82)) {

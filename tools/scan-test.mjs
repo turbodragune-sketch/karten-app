@@ -15,7 +15,7 @@ import { SOURCES, bytes, grayOf } from './bild-index.mjs';
 const BASE = 'https://raw.githubusercontent.com/turbodragune-sketch/karten-app/bilddaten/';
 const SCAN_W = 220; // wie erkennung.js
 const SLEEVE = Number(process.env.SLEEVE ?? 0.7); // Anteil Karten in Hülle
-const HASH_SURE = { d: 110, gap: 40 }, HASH_OK = { d: 150, gap: 24 }; // wie app.js
+const HASH_SURE = { d: 110, gap: 40 }, HASH_OK = { d: 150, gap: 24 }, HASH_WEAK = { d: 160, gap: 20 }; // wie app.js
 
 let seed = 12345; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const pick = (a) => a[Math.floor(rnd() * a.length)];
@@ -97,7 +97,8 @@ function judge(idx, top, name) {
   const b = top[0]; if (!b) return { hit: false, acc: false };
   const nm = idx.names[idx.ni[b.i]], other = top.find((x) => idx.names[idx.ni[x.i]] !== nm), gap = other ? other.d - b.d : 64;
   const acc = (b.d <= HASH_SURE.d && gap >= HASH_SURE.gap) || (b.d <= HASH_OK.d && gap >= HASH_OK.gap);
-  return { hit: nm === name, acc, d: b.d };
+  const weak = b.d <= HASH_WEAK.d && gap >= HASH_WEAK.gap;
+  return { hit: nm === name, acc, weak, d: b.d };
 }
 
 async function run(game, n) {
@@ -105,7 +106,7 @@ async function run(game, n) {
   const have = new Set(idx.ids);
   const cards = (await SOURCES[game]()).filter((c) => have.has(c.id));
   const region = idx.region || regionOf(game);
-  const st = { sl: { n: 0, old: 0, neu: 0 }, old: { hit: 0, acc: 0, wrong: 0 }, neu: { hit: 0, acc: 0, wrong: 0 }, hard: { old: 0, neu: 0, n: 0 }, ms: [], found: 0, n: 0 };
+  const st = { weakOk: 0, weakWrong: 0, sl: { n: 0, old: 0, neu: 0 }, old: { hit: 0, acc: 0, wrong: 0 }, neu: { hit: 0, acc: 0, wrong: 0 }, hard: { old: 0, neu: 0, n: 0 }, ms: [], found: 0, n: 0 };
   for (let k = 0; k < n; k++) {
     const c = pick(cards); const b = await bytes(c.img); if (!b) continue;
     const sc = await makeScene(b);
@@ -113,6 +114,7 @@ async function run(game, n) {
     const nw = await newWay(idx, sc, region); const j = judge(idx, nw.top, c.name);
     st.n++; st.ms.push(nw.ms); if (nw.found) st.found++;
     for (const [key, v] of [['old', o], ['neu', j]]) { if (v.hit) st[key].hit++; if (v.acc && v.hit) st[key].acc++; if (v.acc && !v.hit) st[key].wrong++; }
+    if (j.weak && !j.acc) { if (j.hit) st.weakOk++; else st.weakWrong++; }
     if (sc.sleeve) { st.sl.n++; if (o.acc && o.hit) st.sl.old++; if (j.acc && j.hit) st.sl.neu++; }
     if (sc.hard) { st.hard.n++; if (o.acc && o.hit) st.hard.old++; if (j.acc && j.hit) st.hard.neu++; }
     console.log(`${game} ${sc.hard ? 'schwer' : 'leicht'}${sc.sleeve ? '+Hülle' : '      '}  alt: ${o.hit ? 'OK' : 'XX'} ${o.acc ? 'sicher' : '      '} d=${o.d}   neu: ${j.hit ? 'OK' : 'XX'} ${j.acc ? 'sicher' : '      '} d=${j.d} ${nw.found ? 'Rand' : '----'} ${nw.ms.toFixed(0)} ms  ${c.name}`);
@@ -121,7 +123,7 @@ async function run(game, n) {
   console.log(`ERGEBNIS ${game} (${st.n} Karten, davon ${st.hard.n} schwer): ` +
     `ALT richtig ${st.old.hit}, sicher erkannt ${st.old.acc}, falsch sicher ${st.old.wrong} | ` +
     `NEU richtig ${st.neu.hit}, sicher erkannt ${st.neu.acc}, falsch sicher ${st.neu.wrong} | schwer sicher: alt ${st.hard.old}, neu ${st.hard.neu} | ` +
-    `in Hülle (${st.sl.n}) sicher: alt ${st.sl.old}, neu ${st.sl.neu} | Rand gefunden ${st.found}, Rechenzeit Median ${st.ms[st.ms.length >> 1]?.toFixed(0)} ms`);
+    `nur schwach: richtig ${st.weakOk}, falsch ${st.weakWrong} | in Hülle (${st.sl.n}) sicher: alt ${st.sl.old}, neu ${st.sl.neu} | Rand gefunden ${st.found}, Rechenzeit Median ${st.ms[st.ms.length >> 1]?.toFixed(0)} ms`);
 }
 
 const args = process.argv.slice(2);
