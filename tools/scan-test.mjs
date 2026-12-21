@@ -14,6 +14,7 @@ import { SOURCES, bytes, grayOf } from './bild-index.mjs';
 
 const BASE = 'https://raw.githubusercontent.com/turbodragune-sketch/karten-app/bilddaten/';
 const SCAN_W = 220; // wie erkennung.js
+const SLEEVE = Number(process.env.SLEEVE ?? 0.7); // Anteil Karten in Hülle
 const HASH_SURE = { d: 110, gap: 40 }, HASH_OK = { d: 150, gap: 24 }; // wie app.js
 
 let seed = 12345; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -48,6 +49,10 @@ async function makeScene(img) {
   const q = [[-cw / 2 * (1 - p), -ch / 2], [cw / 2 * (1 - p), -ch / 2], [cw / 2 * (1 + p), ch / 2], [-cw / 2 * (1 + p), ch / 2]]
     .map(([x, y]) => [cx + x * Math.cos(ang) - y * Math.sin(ang), cy + x * Math.sin(ang) + y * Math.cos(ang)]);
   const M = inv3(homography(q, CW, CH)); const bg = pick(BGS);
+  // Kartenhülle (die meisten Sammler): 3–4 % größer, milchiger Rand, Glanz über der Karte
+  const sleeve = rnd() < SLEEVE, su = CW * 0.035, sv = CH * 0.03;
+  const gx0 = rnd() * ew, gy0 = rnd() * eh, gk = 0.6 + rnd();
+  const gloss = (x, y) => Math.max(0.15, 1 - Math.hypot(x - gx0, (y - gy0) * 0.5) / (ew * 0.5 * gk));
   const out = Buffer.alloc(ew * eh * 3);
   for (let y = 0; y < eh; y++) for (let x = 0; x < ew; x++) {
     const z = M[6] * x + M[7] * y + M[8], u = (M[0] * x + M[1] * y + M[2]) / z, v = (M[3] * x + M[4] * y + M[5]) / z;
@@ -55,18 +60,21 @@ async function makeScene(img) {
     if (u >= 0 && v >= 0 && u < CW - 1 && v < CH - 1) {
       const xi = u | 0, yi = v | 0, fx = u - xi, fy = v - yi, i = (yi * CW + xi) * 3, rr = CW * 3;
       c = [0, 1, 2].map((k) => (card[i + k] * (1 - fx) + card[i + 3 + k] * fx) * (1 - fy) + (card[i + rr + k] * (1 - fx) + card[i + rr + 3 + k] * fx) * fy);
+      if (sleeve) c = c.map((v) => v * 0.82 + 255 * 0.18 * gloss(x, y)); // glänzende Hülle über der Karte
+    } else if (sleeve && u >= -su && v >= -sv && u < CW - 1 + su && v < CH - 1 + sv) {
+      c = bg(x, y).map((v) => v * 0.7 + 235 * 0.3); // durchsichtiger, leicht milchiger Hüllenrand
     } else c = bg(x, y);
     const n = (rnd() - 0.5) * 16;
     for (let k = 0; k < 3; k++) out[o + k] = Math.max(0, Math.min(255, c[k] + n));
   }
-  let sh = sharp(out, { raw: { width: ew, height: eh, channels: 3 } }).blur(0.6 + rnd() * 1.2).modulate({ brightness: 0.7 + rnd() * 0.55 });
+  let sh = sharp(out, { raw: { width: ew, height: eh, channels: 3 } }).blur(0.6 + rnd() * 1.2).modulate({ brightness: 0.5 + rnd() * 0.75 });
   if (rnd() < 0.3) { // Lichtreflex (Hülle, Lampe)
     const gx = Math.round(rnd() * ew * 0.6), gy = Math.round(rnd() * eh * 0.6), gr = Math.round(40 + rnd() * 60);
     const svg = `<svg width="${ew}" height="${eh}"><defs><radialGradient id="g"><stop offset="0" stop-color="#fff" stop-opacity="0.85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs><ellipse cx="${gx + gr}" cy="${gy + gr}" rx="${gr * 1.6}" ry="${gr}" fill="url(#g)"/></svg>`;
     sh = sharp(await sh.toBuffer(), { raw: { width: ew, height: eh, channels: 3 } }).composite([{ input: Buffer.from(svg) }]);
   }
   const jpg = await sh.jpeg({ quality: 55 }).toBuffer();
-  return { jpg, ew, eh, r, hard };
+  return { jpg, ew, eh, r, hard, sleeve };
 }
 
 async function oldWay(idx, sc, region) {
@@ -97,7 +105,7 @@ async function run(game, n) {
   const have = new Set(idx.ids);
   const cards = (await SOURCES[game]()).filter((c) => have.has(c.id));
   const region = idx.region || regionOf(game);
-  const st = { old: { hit: 0, acc: 0, wrong: 0 }, neu: { hit: 0, acc: 0, wrong: 0 }, hard: { old: 0, neu: 0, n: 0 }, ms: [], found: 0, n: 0 };
+  const st = { sl: { n: 0, old: 0, neu: 0 }, old: { hit: 0, acc: 0, wrong: 0 }, neu: { hit: 0, acc: 0, wrong: 0 }, hard: { old: 0, neu: 0, n: 0 }, ms: [], found: 0, n: 0 };
   for (let k = 0; k < n; k++) {
     const c = pick(cards); const b = await bytes(c.img); if (!b) continue;
     const sc = await makeScene(b);
@@ -105,14 +113,15 @@ async function run(game, n) {
     const nw = await newWay(idx, sc, region); const j = judge(idx, nw.top, c.name);
     st.n++; st.ms.push(nw.ms); if (nw.found) st.found++;
     for (const [key, v] of [['old', o], ['neu', j]]) { if (v.hit) st[key].hit++; if (v.acc && v.hit) st[key].acc++; if (v.acc && !v.hit) st[key].wrong++; }
+    if (sc.sleeve) { st.sl.n++; if (o.acc && o.hit) st.sl.old++; if (j.acc && j.hit) st.sl.neu++; }
     if (sc.hard) { st.hard.n++; if (o.acc && o.hit) st.hard.old++; if (j.acc && j.hit) st.hard.neu++; }
-    console.log(`${game} ${sc.hard ? 'schwer' : 'leicht'}  alt: ${o.hit ? 'OK' : 'XX'} ${o.acc ? 'sicher' : '      '} d=${o.d}   neu: ${j.hit ? 'OK' : 'XX'} ${j.acc ? 'sicher' : '      '} d=${j.d} ${nw.found ? 'Rand' : '----'} ${nw.ms.toFixed(0)} ms  ${c.name}`);
+    console.log(`${game} ${sc.hard ? 'schwer' : 'leicht'}${sc.sleeve ? '+Hülle' : '      '}  alt: ${o.hit ? 'OK' : 'XX'} ${o.acc ? 'sicher' : '      '} d=${o.d}   neu: ${j.hit ? 'OK' : 'XX'} ${j.acc ? 'sicher' : '      '} d=${j.d} ${nw.found ? 'Rand' : '----'} ${nw.ms.toFixed(0)} ms  ${c.name}`);
   }
   st.ms.sort((a, b) => a - b);
   console.log(`ERGEBNIS ${game} (${st.n} Karten, davon ${st.hard.n} schwer): ` +
     `ALT richtig ${st.old.hit}, sicher erkannt ${st.old.acc}, falsch sicher ${st.old.wrong} | ` +
     `NEU richtig ${st.neu.hit}, sicher erkannt ${st.neu.acc}, falsch sicher ${st.neu.wrong} | schwer sicher: alt ${st.hard.old}, neu ${st.hard.neu} | ` +
-    `Rand gefunden ${st.found}, Rechenzeit Median ${st.ms[st.ms.length >> 1]?.toFixed(0)} ms`);
+    `in Hülle (${st.sl.n}) sicher: alt ${st.sl.old}, neu ${st.sl.neu} | Rand gefunden ${st.found}, Rechenzeit Median ${st.ms[st.ms.length >> 1]?.toFixed(0)} ms`);
 }
 
 const args = process.argv.slice(2);
