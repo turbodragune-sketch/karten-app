@@ -62,6 +62,10 @@ const de = {
   'p.searchPh': 'Kartenname eingeben, z.B. Glurak oder Lightning Bolt', 'p.searchName': 'Kartenname', 'p.allGames': 'Alle Kartenarten', 'p.searchBtn': 'Suchen',
   'p.searching': 'Suche …', 'p.pickList': 'Wähle die richtige Karte aus der Liste.', 'p.nothing': 'Nichts gefunden. Bitte Schreibweise prüfen.',
   'p.refreshing': 'Preise werden aktualisiert …', 'p.full': 'Speicher des Browsers ist voll, Karte nicht gespeichert.',
+  'p.cardLang': 'Sprache der Karte', 'p.langUnknown': 'nicht erkannt', 'p.langScan': 'vom Scan erkannt', 'p.langHand': 'von Hand gewählt', 'p.langData': 'aus den Kartendaten',
+  'p.cmOffersLang': 'Cardmarket-Angebote auf {l}',
+  'p.langNote': 'Die Cardmarket-Preise gelten für alle Sprachen zusammen (nur diese Zahlen sind kostenlos verfügbar). Was die Karte auf {l} kostet, zeigt die Angebotsliste.',
+  'p.langNoteNone': 'Sprache nicht erkannt: Wähle sie oben, dann zeigt Cardmarket nur Angebote in dieser Sprache.',
   'p.ebay': 'eBay (verkaufte Angebote)', 'p.db': 'Kartendatenbank', 'p.foil': 'Foil',
 
   'coll.title': 'Meine Sammlung', 'coll.search': 'In der Sammlung suchen', 'coll.sum': '{n} Karten · Wert ({m}): {v}',
@@ -150,6 +154,10 @@ const en = {
   'p.searchPh': 'Enter card name, e.g. Charizard or Lightning Bolt', 'p.searchName': 'Card name', 'p.allGames': 'All card games', 'p.searchBtn': 'Search',
   'p.searching': 'Searching …', 'p.pickList': 'Pick the right card from the list.', 'p.nothing': 'Nothing found. Please check the spelling.',
   'p.refreshing': 'Refreshing prices …', 'p.full': 'Browser storage is full, card not saved.',
+  'p.cardLang': 'Card language', 'p.langUnknown': 'not detected', 'p.langScan': 'detected by scan', 'p.langHand': 'chosen by hand', 'p.langData': 'from card data',
+  'p.cmOffersLang': 'Cardmarket offers in {l}',
+  'p.langNote': 'Cardmarket prices cover all languages together (only these are freely available). The offer list shows what the card costs in {l}.',
+  'p.langNoteNone': 'Language not detected: pick it above and Cardmarket shows only offers in that language.',
   'p.ebay': 'eBay (sold listings)', 'p.db': 'Card database', 'p.foil': 'Foil',
 
   'coll.title': 'My collection', 'coll.search': 'Search the collection', 'coll.sum': '{n} cards · Value ({m}): {v}',

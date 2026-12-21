@@ -2,7 +2,7 @@
 // Preise ausschließlich von Cardmarket, Datenblatt mit den Cardmarket-Werten. Reines ES-Modul, kein Build-Schritt.
 // Erkennung: kostenlos per Texterkennung + freie Datenbanken (Standard),
 // optional Google Gemini (Gratis-Kontingent) oder Claude (kostenpflichtig).
-import { recognizeFree, findCards, searchByName, warmup, preloadIndex, preloadBild, preloadKdb, idsForNames, bildReady, isNative, matchImage, cardFromId, sim, GAME_LABELS, SUPPORTED } from './erkennung.js';
+import { recognizeFree, findCards, searchByName, warmup, preloadIndex, preloadBild, preloadKdb, idsForNames, bildReady, isNative, matchImage, cardFromId, sim, GAME_LABELS, SUPPORTED, detectLanguage, cmOffersUrl } from './erkennung.js';
 import { t, setLang, getLang, detectLang, applyI18n, locale, LANGUAGES } from './i18n.js';
 import { Kamera, sample, sharpness, motion } from './kamera.js';
 import { warpRgba } from './kartenrand.js';
@@ -299,6 +299,45 @@ const sheetHead = () => (live.cam ? `<div class="sheet-head"><button type="butto
 // Immer sichtbarer Knopf unten: zurück zur Kamera (im Vollbild) bzw. Scan neu starten (auf der Seite)
 const sheetFoot = () => `<div class="sheet-foot"><button type="button" class="btn primary wide" ${live.cam ? 'data-close-sheet' : 'data-scan-again'}>📷 ${esc(t('sheet.again'))}</button></div>`;
 
+// Sprache der Karte: erkannt oder von Hand gewählt
+const CARD_LANGS = ['de', 'en', 'fr', 'it', 'es', 'pt', 'ja', 'ko', 'zh', 'ru'];
+function langBlock(c, lk) {
+  const sel = `<select id="cardLangSel" aria-label="${esc(t('p.cardLang'))}"><option value="">${esc(t('p.langUnknown'))}</option>${CARD_LANGS.map((l) => `<option value="${l}" ${l === lk ? 'selected' : ''}>${esc(t('lang.' + l))}</option>`).join('')}</select>`;
+  const how = lk ? (c._langBy === 'hand' ? t('p.langHand') : c._langBy === 'scan' ? t('p.langScan') : t('p.langData')) : '';
+  return `<div class="cardlang"><label>${esc(t('p.cardLang'))} ${sel}</label>${how ? `<span class="muted small">${esc(how)}</span>` : ''}</div>`;
+}
+function langNames(c) {
+  const fl = c._fetchLang || c.language;
+  return { de: fl === 'de' ? c.name : null, en: c.nameEn || c._enName || (fl === 'en' ? c.name : null) };
+}
+// Sprache setzen; bei Pokémon und Magic den Namen in dieser Sprache nachladen (so wie er auf der Karte steht)
+async function setCardLang(card, lang, by) {
+  if (!card) return;
+  card.language = lang; card._langBy = lang ? by : null;
+  if (current?.card === card) { renderHeading(); renderPriceTag(); renderProfile(); if (current.id) saveCurrent(true); }
+  const id = card._hid ? card._hid.slice(card._hid.indexOf('|') + 1) : null;
+  if (!lang || !id || !['pokemon', 'mtg'].includes(card.game) || !['de', 'en', 'fr', 'it', 'es', 'pt', 'ja'].includes(lang) || lang === card._fetchLang) return;
+  const loc = await cardFromId(card.game, id, lang).catch(() => null);
+  if (!loc || card.language !== lang || (loc.language && loc.language !== lang)) return;
+  Object.assign(card, { name: loc.name, typ: loc.typ || card.typ, setName: loc.setName || card.setName, image: loc.image || card.image, _fetchLang: lang, cmId: card.cmId || loc.cmId });
+  if (current?.card === card) { renderHeading(); renderPriceTag(); renderProfile(); if (current.id) saveCurrent(true); }
+}
+// Nach dem Bildtreffer: kurz Name und Fußzeile lesen, nur um die Sprache festzustellen
+async function readLang(card) {
+  await new Promise((res) => setTimeout(res, 200));
+  if (live.card !== card || !live.cam || live.sheet || live.busy) return;
+  const canvas = cardCanvas() || live.best?.canvas || (guideRect() && cropFrom(liveUi.video, guideRect()));
+  if (!canvas) return;
+  live.busy = true; live.lastOcr = performance.now();
+  try {
+    const r = await recognizeFree(canvas, { game: card.game, fast: true, sharpen: true });
+    if (live.card !== card || card._langBy === 'hand') return;
+    const dl = detectLanguage(r.ocrText, card.game, langNames(card));
+    if (dl) setCardLang(card, dl.lang, 'scan');
+  } catch (e) { console.warn('Sprache', e); }
+  finally { live.busy = false; }
+}
+
 function renderProfile() {
   const el = ui.profile; const c = current?.card;
   if (!current) { el.hidden = true; return; }
@@ -329,7 +368,8 @@ function renderProfile() {
     ${rows.map(([f, l]) => `<tr><td>${esc(l)}</td>${cols.map(([k]) => `<td class="n">${fmt(cm[k][f])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
   const versions = (p?.versions || []).length > 1 ? `<h3>${esc(t('cm.versions'))}</h3><p class="muted small">${esc(t('cm.versionsHint'))}</p>
     <div class="versions">${p.versions.map((v) => `<button type="button" class="ver" data-pid="${esc(v.idProduct)}" aria-pressed="${String(v.idProduct) === String(p.idProduct)}"><b>${esc(v.name)}</b><span>${esc([v.expansion, v.ref != null ? fmt(v.ref) : null].filter(Boolean).join(' · '))}</span></button>`).join('')}</div>` : '';
-  const cmLink = safeUrl(p?.url) || `https://www.cardmarket.com/${getLang()}/${CM_SLUG[c.game] || 'Magic'}/Products/Search?searchString=${encodeURIComponent(c.nameEn || c.name)}`;
+  // Angebotsliste genau dieser Karte, gefiltert auf die Sprache der Karte
+  const cmLink = cmOffersUrl({ ...c, cmId: p?.idProduct || c.cmId }, getLang()) || safeUrl(p?.url);
   el.innerHTML = `${sheetHead()}
     <div class="phead">${safeUrl(c.image) ? `<img class="official" src="${esc(c.image)}" alt="${esc(t('p.officialImg'))}">` : ''}<div>
     <span class="kind">${esc(cardKind(c))}</span>
@@ -337,6 +377,7 @@ function renderProfile() {
     <p class="set">${esc([c.setName, c.year].filter(Boolean).join(' · '))}${conf != null ? ' · ' + esc(t('p.hit', { n: Math.round(conf * 100) })) : ''}</p>
     ${c.motiv ? `<p>${esc(c.motiv)}</p>` : ''}</div></div>
     <h3>${esc(t('cm.title'))}</h3>
+    ${langBlock(c, lk)}
     ${p ? `<div class="prices">
       <div class="${mode === 'low' ? 'on' : ''}"><span>${esc(t('mode.low'))}</span><b>${fmt(p.low, p.currency)}</b></div>
       <div class="${mode === 'avg' ? 'on' : ''}"><span>${esc(t('mode.avg'))}</span><b>${fmt(p.avg, p.currency)}</b></div>
@@ -346,7 +387,8 @@ function renderProfile() {
     <p class="muted small">${esc(t('cm.modeNote'))} ${esc(t('cm.asOf', { d: new Date(p.updatedAt).toLocaleString(locale()) }))}</p>`
     : `<p class="muted">${esc(current.loadingPrices ? t('p.loading') : t('cm.noPrice'))}</p>`}
     ${current.t?.found ? `<p class="muted small timing">⏱ ${esc(timingText(current.t))}</p>` : ''}
-    <div class="actions"><a class="btn small primary" href="${esc(cmLink)}" target="_blank" rel="noopener">${esc(t('cm.open'))}</a></div>
+    <div class="actions"><a class="btn small primary" href="${esc(cmLink)}" target="_blank" rel="noopener">${esc(lk ? t('p.cmOffersLang', { l: t('lang.' + lk) }) : t('cm.open'))}</a></div>
+    <p class="muted small">${esc(lk ? t('p.langNote', { l: t('lang.' + lk) }) : t('p.langNoteNone'))}</p>
     ${versions}
     <h3>${esc(t('cm.sheet'))}</h3>
     <dl class="facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
@@ -376,6 +418,7 @@ ui.profile.addEventListener('click', async (e) => {
   if (e.target.id === 'delBtn') { removeItem(current.id); current.id = null; renderProfile(); }
 });
 ui.profile.addEventListener('change', (e) => {
+  if (e.target.id === 'cardLangSel') { setCardLang(current.card, e.target.value || null, 'hand'); return; }
   if (e.target.id === 'condSel') { current.card.condition = e.target.value || null; current.card.conditionScore = null; renderProfile(); if (current.id) saveCurrent(true); }
 });
 ui.profile.addEventListener('submit', async (e) => {
@@ -694,7 +737,10 @@ async function showFromHash(m, hk, method = 'bild') {
   if (live.card !== quickCard) return;
   const card = full ? { ...full, confidence: Math.max(0, Math.min(1, 1 - m.d / 256)), condition: null } : quickCard;
   card._hid = hk; card._key = [card.game, card.name, card.setCode, card.number].join('|');
+  // Das Bild verrät die Sprache nicht: erst die Texterkennung legt sie fest
+  if (full) { card._fetchLang = full.language; card.language = null; card._langBy = null; card._enName = m.name; }
   live.card = card; live.lastKey = card._key;
+  if (full) readLang(card);
   // andere Drucke mit gleichem Bild als Auswahl im Datenblatt
   Promise.all((m.alts || []).slice(0, 4).map((id) => cardFromId(m.game, id, getLang() === 'de' ? 'de' : 'en').catch(() => null))).then((alts) => {
     if (current?.card === card) { current.candidates = alts.filter(Boolean).map((c) => ({ card: c, score: 0.9 })); if (live.sheet) renderProfile(); }
@@ -728,7 +774,9 @@ async function runOcr(canvas, isPhoto) {
       liveUi.guide.classList.add('ok'); hint('');
       if (!live.card || live.card._key !== key) {
         navigator.vibrate?.(25);
-        live.card = { ...best.card, _key: key, confidence: Math.min(1, best.score), condition: null };
+        live.card = { ...best.card, _key: key, confidence: Math.min(1, best.score), condition: null, _langBy: best.card.language ? 'data' : null };
+        const dl = detectLanguage(r.ocrText, best.card.game, langNames(best.card));
+        if (dl) { live.card.language = dl.lang; live.card._langBy = 'scan'; }
         current = { t: { start: live.searchSince, method: isPhoto ? 'foto' : 'text', found: performance.now() }, card: live.card, prices: null, image: canvas.toDataURL('image/jpeg', 0.88), thumb: toJpeg(canvas, 360, 0.75), candidates: r.candidates, ocrText: r.ocrText };
         // Nur der Name war lesbar (keine Nummer): mit einem scharfen Foto den genauen Druck nachprüfen
         live.refine = !isPhoto && !r.hints.number && !(r.hints.codes || []).length && live.cam.capture ? key : null;

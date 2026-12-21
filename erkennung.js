@@ -155,6 +155,62 @@ export function detectGame(text) {
   return { game: best[0][1] > 0 ? best[0][0] : null, scores, ranked: best.filter(([, s]) => s > 0).map(([g]) => g) };
 }
 
+/* ---------------- Sprache der Karte ---------------- */
+// Woran man die Druck-Sprache erkennt: Sprachkürzel in Set-/Druckcodes (Magic „• DE“, Lorcana „• DE •“,
+// Yu-Gi-Oh „LOB-DE005“) und typische Wörter der Fußzeile (Pokémon: Schwäche/Resistenz/Rückzug, KP/HP/PV/PS).
+// Text ohne Akzente, klein geschrieben (wie norm()).
+const LANG_WORDS = {
+  de: [/\bschw ?a ?e?che\b/, /\bresistenz\b/, /\bru ?e?ckzug/, /\bentwickelt sich\b/, /\bbasis\b/, /\bfa ?e?higkeit\b/, /\bkp ?\d/, /\bphase ?\d/, /\billustr? /, /\bkreatur\b/, /\bspontanzauber\b/, /\bhexerei\b/, /\bverzauberung\b/, /\bungeheuer\b/, /\bzauberkarte\b/, /\bfallenkarte\b/, /\beffekt\b/],
+  en: [/\bweakness\b/, /\bresistance\b/, /\bretreat\b/, /\bevolves\b/, /\bbasic\b/, /\bability\b/, /\bhp ?\d/, /\bstage ?\d/, /\bcreature\b/, /\binstant\b/, /\bsorcery\b/, /\benchantment\b/, /\bspell card\b/, /\btrap card\b/, /\beffect\b/],
+  fr: [/\bfaiblesse\b/, /\bretraite\b/, /\bevolue\b/, /\btalent\b/, /\bpv ?\d/, /\bde base\b/, /\bniveau ?\d/, /\bcreature\b.*\bephemere\b/, /\bephemere\b/, /\brituel\b/, /\bcarte magie\b/, /\bcarte piege\b/],
+  it: [/\bdebolezza\b/, /\bresistenza\b/, /\britirata\b/, /\bsi evolve\b/, /\babilita\b/, /\bfase ?\d/, /\bistantaneo\b/, /\bstregoneria\b/, /\bincantesimo\b/, /\bcarta magia\b/, /\bcarta trappola\b/],
+  es: [/\bdebilidad\b/, /\bresistencia\b/, /\bretirada\b/, /\bevoluciona\b/, /\bhabilidad\b/, /\bfase ?\d/, /\binstantaneo\b/, /\bconjuro\b/, /\bencantamiento\b/, /\bcarta magica\b/, /\bcarta de trampa\b/],
+  pt: [/\bfraqueza\b/, /\bresistencia\b/, /\brecuo\b/, /\bevolui\b/, /\bhabilidade\b/, /\bestagio ?\d/, /\bmagica instantanea\b/, /\bfeitico\b/],
+};
+const CODE_LANG = { EN: 'en', E: 'en', DE: 'de', G: 'de', FR: 'fr', F: 'fr', IT: 'it', I: 'it', ES: 'es', SP: 'es', S: 'es', PT: 'pt', P: 'pt', JA: 'ja', JP: 'ja', KR: 'ko', KO: 'ko' };
+// Liefert { lang, sure } oder null. text = OCR-Rohtext, names = { de, en, local } bekannte Kartennamen.
+export function detectLanguage(text, game, names = {}) {
+  const raw = String(text || '');
+  // 1) Sprachkürzel im Druckcode (sehr sicher)
+  const mtg = raw.match(/\b[A-Z0-9]{3,5}\s?[•·*]\s?(EN|DE|FR|IT|ES|PT|JA)\b/);
+  if (mtg) return { lang: CODE_LANG[mtg[1]], sure: true };
+  const lor = raw.match(/\b\d{1,3}\s?\/\s?\d{3}\s?[•·*]\s?(EN|DE|FR|IT|JA)\b/);
+  if (lor) return { lang: CODE_LANG[lor[1]], sure: true };
+  if (game === 'yugioh') {
+    const y = raw.match(/\b[A-Z0-9]{2,5}-(EN|DE|FR|IT|SP|PT|JP|KR|E|G|F|I|S|P)\d{3}\b/);
+    if (y) return { lang: CODE_LANG[y[1]], sure: true };
+  }
+  // Japanische/koreanische Zeichen (falls die Texterkennung sie überhaupt liefert)
+  if (/[\u3040-\u30ff]/.test(raw)) return { lang: 'ja', sure: false };
+  if (/[\uac00-\ud7af]/.test(raw)) return { lang: 'ko', sure: false };
+  const n = norm(raw.replace(/\s+/g, ' '));
+  const score = {};
+  for (const [l, rs] of Object.entries(LANG_WORDS)) score[l] = rs.reduce((s, r) => s + (r.test(n) ? 1 : 0), 0);
+  // 2) Kartenname: steht oben der deutsche oder der englische Name?
+  const top = raw.split('\n').slice(0, 4).join(' ');
+  const has = (name) => name && name.length >= 3 && (norm(top).includes(norm(name)) || top.split(/\s{2,}|\n/).some((x) => sim(x, name) >= 0.85));
+  if (names.de && names.en && norm(names.de) !== norm(names.en)) {
+    if (has(names.de) && !has(names.en)) score.de += 2;
+    if (has(names.en) && !has(names.de)) score.en += 2;
+  }
+  const best = Object.entries(score).sort((a, b) => b[1] - a[1]);
+  if (!best[0][1] || best[0][1] === best[1][1]) return null;
+  return { lang: best[0][0], sure: best[0][1] - best[1][1] >= 2 };
+}
+// Cardmarket-Sprachnummern für den Angebotsfilter (?language=)
+const CM_LANG = { en: 1, fr: 2, de: 3, es: 4, it: 5, zh: 6, ja: 7, pt: 8, ru: 9, ko: 10 };
+export const CM_SLUG = { mtg: 'Magic', pokemon: 'Pokemon', yugioh: 'YuGiOh', lorcana: 'Lorcana', onepiece: 'OnePiece', fab: 'FleshAndBlood', digimon: 'Digimon', swu: 'StarWarsUnlimited', dbs: 'DragonBallSuper', weiss: 'WeissSchwarz', vanguard: 'Vanguard', riftbound: 'Riftbound' };
+// Angebotsliste der Karte auf Cardmarket, gefiltert auf die Sprache der Karte.
+// Mit Produktnummer direkt die Karte (wie Scryfall verlinkt), sonst die Suche.
+export function cmOffersUrl(card, siteLang = 'de') {
+  const slug = CM_SLUG[card.game]; if (!slug) return null;
+  const q = new URLSearchParams();
+  if (card.cmId) q.set('idProduct', card.cmId); else q.set('searchString', card.nameEn || card.name);
+  const l = CM_LANG[String(card.language || '').slice(0, 2).toLowerCase()];
+  if (l) q.set('language', l);
+  return `https://www.cardmarket.com/${siteLang === 'en' ? 'en' : 'de'}/${slug}/Products${card.cmId ? '' : '/Search'}?${q}`;
+}
+
 const trimJunk = (s) => { const w = s.split(' ').filter((x) => /[A-Za-zÄÖÜäöüß]/.test(x)); while (w.length > 1 && w[0].length <= 2 && !/^[A-ZÄÖÜ][a-zäöü]$/.test(w[0])) w.shift(); while (w.length > 1 && w[w.length - 1].length <= 2 && !/^(of|ex|EX|GX|V|II|IV|de|la)$/.test(w[w.length - 1])) w.pop(); return w.join(' '); };
 const clean = (s) => trimJunk(s.replace(/[|_~`^"“”„»«<>{}[\]\\=+*#@$%§]/g, ' ').replace(/\b(KP|HP)\s?\d+.*$/i, '').replace(/\s+\d+\s*$/, '').replace(/\s+/g, ' ').trim());
 export function extractHints(o) {
@@ -232,7 +288,7 @@ function fromScryfall(c) {
     game: 'mtg', gameLabel: GAME_LABELS.mtg, name: c.printed_name || c.name, nameEn: c.name, typ: c.printed_type_line || c.type_line,
     motiv: c.flavor_text || null, setName: c.set_name, setCode: c.set, number: c.collector_number, year: yearOf(c.released_at),
     rarity: c.rarity, language: c.lang, foil: false, kuenstler: c.artist, image: img, link: c.scryfall_uri, sourceDb: 'Scryfall',
-    cm: cmQuick(null, c.prices?.eur, null), // Scryfall-Preis in EUR = Cardmarket-Trend
+    cmId: c.cardmarket_id || null, cm: cmQuick(null, c.prices?.eur, null), // Scryfall-Preis in EUR = Cardmarket-Trend
   };
 }
 async function lookupMtg(h) {
@@ -291,7 +347,7 @@ async function fromTcgdex(lang, brief) {
     motiv: c.description || null, setName: c.set?.name, setCode: c.set?.id, number: c.localId + (set?.cardCount?.official ? '/' + set.cardCount.official : ''),
     year: yearOf(set?.releaseDate), rarity: c.rarity, language: lang, foil: false, variante: null, kuenstler: c.illustrator,
     image: c.image ? c.image + '/high.webp' : null, link: null, sourceDb: 'TCGdex',
-    cm: cmQuick(c.pricing?.cardmarket?.low, c.pricing?.cardmarket?.avg, c.pricing?.cardmarket?.trend, c.pricing?.cardmarket?.avg30), _localId: c.localId, _total: set?.cardCount?.official,
+    cmId: c.pricing?.cardmarket?.idProduct || null, cm: cmQuick(c.pricing?.cardmarket?.low, c.pricing?.cardmarket?.avg, c.pricing?.cardmarket?.trend, c.pricing?.cardmarket?.avg30), _localId: c.localId, _total: set?.cardCount?.official,
     _words: [c.description, c.illustrator, ...(c.attacks || []).map((a) => a.name + ' ' + (a.effect || '')), ...(c.abilities || []).map((a) => a.name)].filter(Boolean).join(' '),
   };
 }
@@ -456,12 +512,13 @@ async function dataHelpers(game) {
     game, gameLabel: GAME_LABELS[game] || d.label || game, name: baseName(r[0]), variante: (r[0].match(/\(([^)]+)\)/g) || []).map((x) => x.slice(1, -1)).filter((x) => !/^[\d\s-]+$/.test(x) && !codeKey(r[3]).endsWith(codeKey(x))).join(', ') || null,
     setName: r[1], setCode: r[2], number: r[3], year: null, rarity: null, language: null, foil: /foil|holo|gold|parallel/i.test(r[0]),
     image: r[4] ? `https://tcgplayer-cdn.tcgplayer.com/product/${r[4]}_in_1000x1000.jpg` : null,
-    link: r[4] ? `https://www.tcgplayer.com/product/${r[4]}` : null, sourceDb: d.tp?.length ? 'TCGplayer (TCGCSV)' : 'Cardmarket', cm: cmOf(r),
+    link: r[4] ? `https://www.tcgplayer.com/product/${r[4]}` : null, sourceDb: d.tp?.length ? 'TCGplayer (TCGCSV)' : 'Cardmarket', cm: cmOf(r), cmId: cmRow(r)?.[1] || null,
   });
   // Cardmarket-Zeilen nach Code im Namen, z.B. "Roronoa Zoro (OP01-001)"
   const cmBy = new Map();
   for (const r of d.cm || []) { const m = /\(([^)]+)\)\s*$/.exec(r[0]); const k = codeKey(m ? m[1] : '') + '|' + norm(baseName(r[0])); if (!cmBy.has(k)) cmBy.set(k, r); }
-  const cmOf = (r) => { const x = cmBy.get(codeKey(r[3]) + '|' + norm(baseName(r[0]))); return x ? cmQuick(x[2], x[3], x[4], x[5]) : null; };
+  const cmRow = (r) => cmBy.get(codeKey(r[3]) + '|' + norm(baseName(r[0])));
+  const cmOf = (r) => { const x = cmRow(r); return x ? cmQuick(x[2], x[3], x[4], x[5]) : null; };
   const byPid = new Map(rows.filter((r) => r[4]).map((r) => [String(r[4]), r]));
   const hp = { rows, toCard, byPid };
   dataHelp.set(game, hp); return hp;

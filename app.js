@@ -1,7 +1,7 @@
 // Karten-Scanner – reines ES-Modul, kein Build-Schritt.
 // Erkennung: kostenlos per Texterkennung + freie Datenbanken (Standard),
 // optional Google Gemini (Gratis-Kontingent) oder Claude (kostenpflichtig).
-import { recognizeFree, findCards, searchByName, warmup, preloadIndex, preloadBild, preloadKdb, idsForNames, bildReady, matchImage, cardFromId, sim, GAME_LABELS, SUPPORTED } from './erkennung.js';
+import { recognizeFree, findCards, searchByName, warmup, preloadIndex, preloadBild, preloadKdb, idsForNames, bildReady, matchImage, cardFromId, sim, GAME_LABELS, SUPPORTED, detectLanguage, cmOffersUrl } from './erkennung.js';
 import { t, setLang, getLang, detectLang, applyI18n, locale, LANGUAGES } from './i18n.js';
 import { Kamera, sample, sharpness, motion } from './kamera.js';
 import { warpRgba } from './kartenrand.js';
@@ -276,11 +276,21 @@ function renderPriceTag() {
   name.textContent = current.card.name || ''; name.hidden = !live.cam;
 }
 
+// Sprache der Karte: erkannt oder von Hand gewählt; Cardmarket-Angebote genau in dieser Sprache
+const CARD_LANGS = ['de', 'en', 'fr', 'it', 'es', 'pt', 'ja', 'ko', 'zh', 'ru'];
+function langBlock(c) {
+  const lk = LANG_KEY[String(c.language || '').toLowerCase()];
+  const sel = `<select id="cardLangSel" aria-label="${esc(t('p.cardLang'))}"><option value="">${esc(t('p.langUnknown'))}</option>${CARD_LANGS.map((l) => `<option value="${l}" ${l === lk ? 'selected' : ''}>${esc(t('lang.' + l))}</option>`).join('')}</select>`;
+  const how = lk ? (c._langBy === 'hand' ? t('p.langHand') : c._langBy === 'scan' ? t('p.langScan') : t('p.langData')) : '';
+  const url = CM_SLUG[c.game] ? cmOffersUrl(c, getLang()) : null;
+  return `<div class="cardlang"><label>${esc(t('p.cardLang'))} ${sel}</label>${how ? `<span class="muted small">${esc(how)}</span>` : ''}</div>
+    ${url ? `<p class="small"><a class="btn small" href="${esc(url)}" target="_blank" rel="noopener">${esc(lk ? t('p.cmOffersLang', { l: t('lang.' + lk) }) : t('p.cmOffers'))}</a></p>
+    <p class="muted small">${esc(lk ? t('p.langNote', { l: t('lang.' + lk) }) : t('p.langNoteNone'))}</p>` : ''}`;
+}
 function marketLinks(c) {
   const q = [c.nameEn || c.name, c.setName].filter(Boolean).join(' ');
-  const slug = CM_SLUG[c.game];
   const links = [];
-  if (slug) links.push(['Cardmarket', `https://www.cardmarket.com/${getLang()}/${slug}/Products/Search?searchString=${encodeURIComponent(c.nameEn || c.name)}`]);
+  // Cardmarket-Knopf steht im Preisteil (mit Sprachfilter)
   links.push([t('p.ebay'), `https://www.ebay.${getLang() === 'en' ? 'com' : 'de'}/sch/i.html?_nkw=${encodeURIComponent(q)}&LH_Sold=1&LH_Complete=1`]);
   if (c.link && safeUrl(c.link)) links.push([c.sourceDb || t('p.db'), c.link]);
   return links.map(([n, u]) => `<a class="btn small" href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a>`).join('');
@@ -334,6 +344,7 @@ function renderProfile() {
     ${c.motiv ? `<p>${esc(c.motiv)}</p>` : ''}</div></div>
     <h3>${esc(t('p.prices'))}</h3>
     ${current.quick ? `<p class="small cmq"><b>Cardmarket</b> · ${esc(t('mode.low'))} ${fmt(current.quick.low)} · ${esc(t('mode.avg'))} ${fmt(current.quick.avg)}</p>` : ''}
+    ${langBlock(c)}
     ${p ? `<div class="prices">
       <div class="${mode === 'low' ? 'on' : ''}"><span>${esc(t('mode.low'))}</span><b>${fmt(p.low, p.currency)}</b></div>
       <div class="${mode === 'avg' ? 'on' : ''}"><span>${esc(t('mode.avg'))}</span><b>${fmt(p.avg, p.currency)}</b></div>
@@ -369,6 +380,7 @@ ui.profile.addEventListener('click', async (e) => {
   if (e.target.id === 'delBtn') { removeItem(current.id); current.id = null; renderProfile(); }
 });
 ui.profile.addEventListener('change', (e) => {
+  if (e.target.id === 'cardLangSel') { setCardLang(current.card, e.target.value || null, 'hand'); return; }
   if (e.target.id === 'condSel') { current.card.condition = e.target.value || null; current.card.conditionScore = null; renderProfile(); if (current.id) saveCurrent(true); }
 });
 ui.profile.addEventListener('submit', async (e) => {
@@ -689,6 +701,8 @@ async function showFromHash(m, hk, method = 'bild') {
   const full = await cardFromId(m.game, m.id, getLang() === 'de' ? 'de' : 'en').catch(() => null);
   if (live.card !== quickCard) return;
   const card = full ? { ...full, confidence: Math.max(0, Math.min(1, 1 - m.d / 256)), condition: null } : quickCard;
+  // Das Bild verrät die Sprache nicht (gleiches Motiv in allen Sprachen): erst die Texterkennung legt sie fest
+  if (full) { card._fetchLang = full.language; card.language = null; card._langBy = null; card._enName = m.name; }
   card._hid = hk; card._key = [card.game, card.name, card.setCode, card.number].join('|');
   live.card = card; live.lastKey = card._key;
   // andere Drucke mit gleichem Bild als Auswahl im Datenblatt
@@ -699,7 +713,7 @@ async function showFromHash(m, hk, method = 'bild') {
   });
   const sel = selectCard(card);
   // Gleiches Bild, anderer Druck möglich (Magic-Nachdrucke, Pokémon-Varianten): nur Nummer/Set lesen
-  if (full && (m.game === 'mtg' || (m.alts || []).length)) refineByText(card, m, altsP);
+  if (full) refineByText(card, m, altsP);
   await sel;
 }
 
@@ -714,20 +728,45 @@ async function refineByText(card, m, altsP) {
   try {
     const r = await recognizeFree(canvas, { game: m.game, fast: true, sharpen: true, nameHint: m.name });
     const h = r.hints;
-    if (live.card !== card || !(h.number || h.setCode)) return;
+    if (live.card !== card) return;
+    applyDetectedLang(card, r.ocrText);
+    if (!(m.game === 'mtg' || (m.alts || []).length) || !(h.number || h.setCode)) return;
     const alts = await altsP;
     const same = (c) => c.game === m.game && Math.max(sim(c.nameEn || c.name, m.name), sim(c.name, card.name)) >= 0.8;
     const fits = (c) => (!h.number || numOf(c.number) === h.number) && (!h.setCode || String(c.setCode || '').toLowerCase() === h.setCode);
     if (fits(card)) return; // Bildtreffer war schon der richtige Druck
     const hit = [...alts, ...r.candidates.map((x) => x.card)].find((c) => same(c) && fits(c));
     if (!hit || live.card !== card) return;
-    const next = { ...hit, confidence: card.confidence, condition: null, _hid: card._hid };
+    const next = { ...hit, confidence: card.confidence, condition: null, _hid: card._hid, language: card.language || hit.language, _langBy: card._langBy || null };
     next._key = [next.game, next.name, next.setCode, next.number].join('|');
     live.card = next; live.lastKey = next._key;
     current.candidates = [{ card, score: 0.85 }, ...(current.candidates || []).filter((x) => x.card !== hit)];
     await selectCard(next);
   } catch (e) { console.warn('Verfeinerung', e); }
   finally { live.busy = false; }
+}
+
+// Bekannte Namen der Karte (deutsch/englisch) für den Sprachvergleich
+function langNames(c) {
+  const fl = c._fetchLang || c.language;
+  return { de: fl === 'de' ? c.name : null, en: c.nameEn || c._enName || (fl === 'en' ? c.name : null) };
+}
+function applyDetectedLang(card, text) {
+  const dl = detectLanguage(text, card.game, langNames(card));
+  if (!dl || card._langBy === 'hand') return;
+  setCardLang(card, dl.lang, 'scan');
+}
+// Sprache setzen; bei Pokémon und Magic den Namen in dieser Sprache nachladen (so wie er auf der Karte steht)
+async function setCardLang(card, lang, by) {
+  if (!card) return;
+  card.language = lang; card._langBy = lang ? by : null;
+  if (current?.card === card) { renderHeading(); renderPriceTag(); renderProfile(); if (current.id) saveCurrent(true); }
+  const id = card._hid ? card._hid.slice(card._hid.indexOf('|') + 1) : null;
+  if (!lang || !id || !['pokemon', 'mtg'].includes(card.game) || !['de', 'en', 'fr', 'it', 'es', 'pt', 'ja'].includes(lang) || lang === card._fetchLang) return;
+  const loc = await cardFromId(card.game, id, lang).catch(() => null);
+  if (!loc || card.language !== lang || (loc.language && loc.language !== lang)) return;
+  Object.assign(card, { name: loc.name, typ: loc.typ || card.typ, setName: loc.setName || card.setName, motiv: loc.motiv || card.motiv, image: loc.image || card.image, _fetchLang: lang, cmId: card.cmId || loc.cmId });
+  if (current?.card === card) { renderHeading(); renderPriceTag(); renderProfile(); if (current.id) saveCurrent(true); }
 }
 
 async function runOcr(canvas, isPhoto) {
@@ -756,7 +795,9 @@ async function runOcr(canvas, isPhoto) {
       liveUi.guide.classList.add('ok'); hint('');
       if (!live.card || live.card._key !== key) {
         navigator.vibrate?.(25);
-        live.card = { ...best.card, _key: key, confidence: Math.min(1, best.score), condition: null };
+        live.card = { ...best.card, _key: key, confidence: Math.min(1, best.score), condition: null, _langBy: best.card.language ? 'data' : null };
+        const dl = detectLanguage(r.ocrText, best.card.game, langNames(best.card));
+        if (dl) { live.card.language = dl.lang; live.card._langBy = 'scan'; }
         current = { t: { start: live.searchSince, method: isPhoto ? 'foto' : 'text', found: performance.now() }, card: live.card, prices: null, image: canvas.toDataURL('image/jpeg', 0.88), thumb: toJpeg(canvas, 360, 0.75), candidates: r.candidates, ocrText: r.ocrText };
         // Nur der Name war lesbar (keine Nummer): mit einem scharfen Foto den genauen Druck nachprüfen
         live.refine = !isPhoto && !r.hints.number && !(r.hints.codes || []).length && live.cam.capture ? key : null;
