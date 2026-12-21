@@ -52,8 +52,12 @@ function queriesFor(fr, region) {
 }
 
 // index: { hashes, n } ; searchFn optional (z.B. anderer Thread). Ergebnis: { top: [{i, d}], quad, byQuad }
+// Fingerabdrücke fast ohne Struktur (glatte Fläche, leere Tischplatte) passen zufällig zu schlichten Karten: weglassen
+const bitsOf = (q) => { let n = 0; for (let w = 0; w < WORDS; w++) n += popcount(q[w]); return n; };
 export function scanIndex(fr, index, region, k = 8) {
-  const { qs, src } = queriesFor(fr, region);
+  const all = queriesFor(fr, region), qs = [], src = [];
+  all.qs.forEach((q, n) => { const b = bitsOf(q); if (b >= 90 && b <= BITS - 90) { qs.push(q); src.push(all.src[n]); } });
+  if (!qs.length) return { top: [], quad: null };
   const coarse = search(index, qs, k);
   if (!coarse.length) return { top: [], quad: null };
   // welche Lage passt am besten zum besten Kandidaten?
@@ -67,5 +71,7 @@ export function scanIndex(fr, index, region, k = 8) {
     for (const q of fq) { let dd = 0; for (let w = 0; w < WORDS && dd < best; w++) dd += popcount(index.hashes[oo + w] ^ q[w]); if (dd < best) best = dd; }
     return { i, d: best };
   }).sort((a, b) => a.d - b.d);
-  return { top, quad, found: fr.quads.length > 0 && bi < qs.length - (fr.quads.length ? 3 : 27) };
+    // found: die beste Lage stammt vom gefundenen Kartenrand (nicht von den festen Ausschnitten)
+  const nFix = fr.quads.length ? 3 : 27;
+  return { top, quad, found: fr.quads.length > 0 && all.src.indexOf(quad) < all.qs.length - nFix };
 }
