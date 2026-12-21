@@ -525,7 +525,7 @@ const stage = $('#stage');
 let autoGame = null;
 const AUTO_RELEASE_MS = 7000;
 const scanGame = () => (settings.game && settings.game !== 'auto' ? settings.game : autoGame || 'auto');
-const live = { cam: null, timer: null, busy: false, lastKey: null, hits: 0, card: null, prev: null, best: null, stableSince: 0, lastOcr: 0, fails: 0, sheet: false, needsMotion: false, okAt: 0 };
+const live = { cam: null, timer: null, busy: false, lastKey: null, hits: 0, card: null, prev: null, best: null, stableSince: 0, lastOcr: 0, fails: 0, sheet: false, needsMotion: false, okAt: 0, edgeMiss: 0 };
 const hint = (s) => { liveUi.hint.textContent = s; liveUi.hint.hidden = !s; };
 
 // Rahmen-Ausschnitt in Videokoordinaten (object-fit: cover beachten)
@@ -656,12 +656,13 @@ function liveTick() {
   if (!live.hashBusy && !live.needsMotion && now - (live.lastHash || 0) > 220 && now - live.stableSince > 150) hashStep(r);
   if (live.busy) return;
   const stable = now - live.stableSince;
-  if (live.needsMotion && now - live.lastOcr < 5000) return; // Karte liegt still und ist erkannt: Akku sparen
+  if (live.needsMotion) return; // Karte ist erkannt und liegt still: nichts mehr lesen (früher alle 5 s erneut, kostete Tempo und Akku)
   // Bild zuerst: solange der Bildabgleich die Karte noch finden kann, keine langsame Texterkennung
   // gilt auch für jede weitere Karte (vorher nur für die erste: danach lief die Texterkennung sofort mit und bremste)
-  if (stable < 1000 && bildReady(scanGame())) return;
+  if (stable < 1800 && bildReady(scanGame())) return;
   if (stable < 400 && now - live.lastOcr < 2500) { if (!live.card && now - live.lastOcr > 1500) hint(t('live.hold')); return; }
-  if (now - live.lastOcr < 650) return;
+  // Text ist nur Ersatz: läuft der Bildabgleich, höchstens alle 1,5 s lesen, damit er genug Rechenzeit behält
+  if (now - live.lastOcr < (!false && bildReady(scanGame()) ? 1500 : 650)) return;
   const best = live.best; live.best = null;
   if (!best) return;
   // nach zwei Fehlversuchen ein echtes Foto in voller Auflösung (wie bei „Foto“)
@@ -680,6 +681,10 @@ async function hashStep(r) {
     if (m.found && m.quad) { live.quad = m.quad; live.quadAt = live.lastMAt; } // Kartenecken für die Texterkennung
     const ok = m.d <= HASH_OK.d && m.gap >= HASH_OK.gap;
     const sure = m.d <= HASH_SURE.d && m.gap >= HASH_SURE.gap;
+    // „Automatisch“ hat sich auf eine Kartenart festgelegt, aber vor der Kamera liegt eine Karte, die dort nicht passt:
+    // nach ~2 s wieder in allen Kartenarten suchen (vorher erst nach 7 s, solange lief die langsame Texterkennung)
+    if (ok) live.edgeMiss = 0;
+    else if (autoGame && m.found && ++live.edgeMiss >= 8) { live.edgeMiss = 0; autoGame = null; live.searchSince = performance.now(); updateGameNow(); preloadBild('auto'); }
     const hk = m.game + '|' + m.id;
     live.hashHits = ok && hk === live.hashKey ? (live.hashHits || 0) + 1 : ok ? 1 : 0; live.hashKey = hk;
     if (!(sure || live.hashHits >= 2)) return;

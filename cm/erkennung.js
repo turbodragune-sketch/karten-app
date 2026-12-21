@@ -143,6 +143,7 @@ export async function ocr(img, onProgress, sharpen) {
     const t = (l.text || '').replace(/\s+/g, ' ').trim();
     if (t) lines.push({ text: t, conf: l.confidence ?? 0, x: l.bbox.x0, y: l.bbox.y0, h: l.bbox.y1 - l.bbox.y0, w: l.bbox.x1 - l.bbox.x0 });
   }
+  recycleOcr();
   const text = (data.text || lines.map((l) => l.text).join('\n')) + '\n' + bottomText;
   return { text, bottomText, lines, width: canvas.width, height: canvas.height };
 }
@@ -168,7 +169,17 @@ export async function ocrFast(img, onProgress, sharpen) {
   };
   // Name oben: große Schrift, keine Vergrößerung nötig. Fußzeile: winzige Nummern, vergrößern.
   const [top, bot] = await Promise.all([read(w1, 0, 0.17, 1), read(w2, 0.8, 1, 1.8)]);
+  recycleOcr();
   return { text: top.text + '\n' + bot.text, bottomText: bot.text, lines: [...top.lines, ...bot.lines], width: canvas.width, height: canvas.height };
+}
+// Tesseract wird nach vielen Durchgängen langsamer (Speicher wächst): Leser regelmäßig neu starten
+let ocrRuns = 0;
+function recycleOcr() {
+  if (++ocrRuns < 25) return;
+  ocrRuns = 0;
+  const a = workerP, b = worker2P; workerP = null; worker2P = null;
+  for (const p of [a, b]) p?.then((w) => w.terminate()).catch(() => {});
+  if (!isNative()) setTimeout(() => { getWorker().catch(() => {}); getWorker2().catch(() => {}); }, 50);
 }
 export function warmup() { if (isNative() && nativeOk !== false) return Promise.resolve(null); return Promise.all([getWorker(), getWorker2()]).catch(() => null); }
 export async function terminate() { if (workerP) { (await workerP).terminate(); workerP = null; } }
@@ -599,10 +610,21 @@ function getWorker3() {
   return worker || null;
 }
 function workerSend(game, ix) { const w = getWorker3(); if (w && !wGames.has(game)) { w.postMessage({ type: 'load', game, hashes: ix.hashes.slice() }); wGames.add(game); } }
-// kompletter Bildabgleich im Worker (Karte finden, gerade ziehen, vergleichen); null = Worker nicht verfügbar
+// kompletter Bildabgleich im Worker; null = Worker nicht verfügbar oder noch mit dem letzten Bild beschäftigt.
+// Immer nur ein Bild gleichzeitig: Ist das Handy mal langsam, stauen sich sonst Aufträge im Worker, und
+// nach einer Zeitüberschreitung rechnete früher der Vordergrund zusätzlich mit (die App wurde immer zäher).
+let scanBusy = false;
 function workerScan(msg) {
   const w = getWorker3(); if (!w) return null;
-  return new Promise((res, rej) => { const id = ++wSeq; wWait.set(id, (r) => (r ? res(r) : rej(new Error('kein Ergebnis')))); w.postMessage({ ...msg, id }, [msg.px.buffer]); setTimeout(() => { if (wWait.delete(id)) rej(new Error('Zeit')); }, 4000); });
+  if (scanBusy) return Promise.resolve(false);
+  scanBusy = true;
+  return new Promise((res) => {
+    const id = ++wSeq; let done = false;
+    wWait.set(id, (r) => { scanBusy = false; if (!done) { done = true; res(r || false); } });
+    w.postMessage({ ...msg, id }, [msg.px.buffer]);
+    setTimeout(() => { if (!done) { done = true; res(false); } }, 4000);
+    setTimeout(() => { if (wWait.delete(id)) scanBusy = false; }, 20000);
+  });
 }
 export function loadBildIndex(game) {
   if (!bildIdx[game]) {
@@ -616,6 +638,7 @@ export const bildGames = (game) => (game && game !== 'auto' ? [game] : GAMES4);
 export const bildReady = (game) => bildGames(game).some((g) => bildIdx[g]?.ix);
 export function preloadBild(game) { for (const g of bildGames(game)) loadBildIndex(g).catch(() => {}); }
 let hcv = null, hctx = null;
+const bWorkerOk = () => !!getWorker3();
 const SCAN_W = 220; // Breite des kleinen Suchbilds (Kartenrand + Fingerabdruck); klein = schnell
 // src: Video/Canvas/Bild, r: Rahmen-Ausschnitt {sx, sy, sw, sh}. Nur bereits geladene Indizes werden genutzt.
 // Sucht die Karte etwas großzügiger als der Rahmen (sie liegt selten genau darin), zieht sie gerade und vergleicht.
@@ -635,11 +658,14 @@ export async function matchImage(src, r, game) {
   const games = bildGames(game).filter((g) => { if (bildIdx[g]?.ix) return true; loadBildIndex(g).catch(() => {}); return false; });
   if (!games.length) return null;
   const regions = Object.fromEntries(games.map((g) => [g, bildIdx[g].ix.region || regionOf(g)]));
-  let out = null;
-  const inWorker = games.filter((g) => wGames.has(g));
-  if (inWorker.length) out = await (workerScan({ type: 'scan', games: inWorker, px: new Uint8ClampedArray(px), w: sw, h: sh, inner, regions }) || Promise.resolve(null)).catch(() => null);
-  out = out || {};
-  const rest = games.filter((g) => !out[g]);
+  let out = {};
+  const inWorker = games.filter((g) => wGames.has(g) && bWorkerOk());
+  if (inWorker.length) {
+    const r = await workerScan({ type: 'scan', games: inWorker, px: new Uint8ClampedArray(px), w: sw, h: sh, inner, regions });
+    if (r === false) return null; // Worker beschäftigt oder zu langsam: dieses Bild auslassen, nicht im Vordergrund rechnen
+    if (r) out = r;
+  }
+  const rest = games.filter((g) => !inWorker.includes(g));
   if (rest.length) { const fr = prepareFrame(px, sw, sh, inner); for (const g of rest) out[g] = scanIndex(fr, bildIdx[g].ix, regions[g]); }
   const res = [];
   for (const g of games) {
