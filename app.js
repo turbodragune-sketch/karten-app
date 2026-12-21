@@ -655,6 +655,8 @@ function liveTick() {
   // Bildabgleich: sehr schnell, läuft öfter als die Texterkennung
   if (!live.hashBusy && !live.needsMotion && now - (live.lastHash || 0) > 220 && now - live.stableSince > 150) hashStep(r);
   if (live.busy) return;
+  // Sprache noch unbekannt: bis zu 4 weitere kurze Leseversuche, solange die Karte ruhig liegt
+  if (live.card?._hid && live.card.game && !live.card.language && (live.card._langTries || 0) < 4 && !live.sheet && now - (live.card._langAt || 0) > 1200 && now - live.stableSince > 300) { langRead(live.card); return; }
   const stable = now - live.stableSince;
   if (live.needsMotion && now - live.lastOcr < 5000) return; // Karte liegt still und ist erkannt: Akku sparen
   // Bild zuerst: solange der Bildabgleich die Karte noch finden kann, keine langsame Texterkennung
@@ -688,7 +690,7 @@ async function hashStep(r) {
   } catch (e) { console.warn('Bildabgleich', e); }
   finally { live.hashBusy = false; }
 }
-async function showFromHash(m, hk, method = 'bild') {
+async function showFromHash(m, hk, method = 'bild', ocrText = '') {
   navigator.vibrate?.(25);
   live.okAt = Date.now(); live.needsMotion = true; live.fails = 0; live.refine = null;
   liveUi.guide.classList.add('ok'); hint('');
@@ -702,7 +704,7 @@ async function showFromHash(m, hk, method = 'bild') {
   if (live.card !== quickCard) return;
   const card = full ? { ...full, confidence: Math.max(0, Math.min(1, 1 - m.d / 256)), condition: null } : quickCard;
   // Das Bild verrät die Sprache nicht (gleiches Motiv in allen Sprachen): erst die Texterkennung legt sie fest
-  if (full) { card._fetchLang = full.language; card.language = null; card._langBy = null; card._enName = m.name; }
+  if (full) { card._fetchLang = full.language; card.language = null; card._langBy = null; card._enName = m.name; card._langText = ''; card._langAt = performance.now(); if (ocrText) applyDetectedLang(card, ocrText); }
   card._hid = hk; card._key = [card.game, card.name, card.setCode, card.number].join('|');
   live.card = card; live.lastKey = card._key;
   // andere Drucke mit gleichem Bild als Auswahl im Datenblatt
@@ -729,6 +731,7 @@ async function refineByText(card, m, altsP) {
     const r = await recognizeFree(canvas, { game: m.game, fast: true, sharpen: true, nameHint: m.name });
     const h = r.hints;
     if (live.card !== card) return;
+    card._langTries = (card._langTries || 0) + 1; card._langAt = performance.now();
     applyDetectedLang(card, r.ocrText);
     if (!(m.game === 'mtg' || (m.alts || []).length) || !(h.number || h.setCode)) return;
     const alts = await altsP;
@@ -751,8 +754,11 @@ function langNames(c) {
   const fl = c._fetchLang || c.language;
   return { de: fl === 'de' ? c.name : null, en: c.nameEn || c._enName || (fl === 'en' ? c.name : null) };
 }
+// Gelesener Text sammelt sich über mehrere Versuche: so reichen auch einzelne, halb lesbare Wörter
 function applyDetectedLang(card, text) {
-  const dl = detectLanguage(text, card.game, langNames(card));
+  if (!card || card._langBy === 'hand') return;
+  card._langText = ((card._langText || '') + '\n' + (text || '')).slice(-4000);
+  const dl = detectLanguage(card._langText, card.game, langNames(card));
   if (!dl || card._langBy === 'hand') return;
   setCardLang(card, dl.lang, 'scan');
 }
@@ -767,6 +773,18 @@ async function setCardLang(card, lang, by) {
   if (!loc || card.language !== lang || (loc.language && loc.language !== lang)) return;
   Object.assign(card, { name: loc.name, typ: loc.typ || card.typ, setName: loc.setName || card.setName, motiv: loc.motiv || card.motiv, image: loc.image || card.image, _fetchLang: lang, cmId: card.cmId || loc.cmId });
   if (current?.card === card) { renderHeading(); renderPriceTag(); renderProfile(); if (current.id) saveCurrent(true); }
+}
+
+// Nur für die Sprache: Name und Fußzeile kurz lesen
+async function langRead(card) {
+  const canvas = cardCanvas(); if (!canvas) { card._langAt = performance.now(); return; }
+  live.busy = true; live.lastOcr = performance.now();
+  card._langTries = (card._langTries || 0) + 1; card._langAt = performance.now();
+  try {
+    const r = await recognizeFree(canvas, { game: card.game, fast: true, sharpen: true, nameHint: card.nameEn || card.name });
+    if (live.card === card) applyDetectedLang(card, r.ocrText);
+  } catch (e) { console.warn('Sprache', e); }
+  finally { live.busy = false; }
 }
 
 async function runOcr(canvas, isPhoto) {
@@ -823,7 +841,7 @@ async function textPlusImage(r) {
   if (!pick || !live.cam || live.sheet) return false;
   const hk = m.game + '|' + pick.id;
   if (live.card?._hid === hk) { live.okAt = Date.now(); live.needsMotion = true; return true; }
-  showFromHash({ game: m.game, id: pick.id, name: pick.name, d: pick.d, gap: 0, alts: m.cands.filter((c) => c.name === pick.name && c.id !== pick.id).slice(0, 6).map((c) => c.id) }, hk, 'textbild');
+  showFromHash({ game: m.game, id: pick.id, name: pick.name, d: pick.d, gap: 0, alts: m.cands.filter((c) => c.name === pick.name && c.id !== pick.id).slice(0, 6).map((c) => c.id) }, hk, 'textbild', r.ocrText);
   return true;
 }
 
