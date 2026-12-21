@@ -138,7 +138,7 @@ export async function ocrFast(img, onProgress, sharpen) {
 // Tesseract wird nach vielen Durchgängen langsamer (Speicher wächst): Leser regelmäßig neu starten
 let ocrRuns = 0;
 function recycleOcr() {
-  if (++ocrRuns < 25) return;
+  if (++ocrRuns < 60) return;
   ocrRuns = 0;
   const a = workerP, b = worker2P; workerP = null; worker2P = null;
   for (const p of [a, b]) p?.then((w) => w.terminate()).catch(() => {});

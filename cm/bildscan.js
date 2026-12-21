@@ -27,36 +27,33 @@ function cropGray(gray, sw, sh, [x, y, w, h], region) {
 // Lagen, Hashes und Herkunft für ein Bild berechnen (unabhängig vom Spiel bis auf die Artwork-Region)
 export function prepareFrame(px, w, h, inner) {
   const { g, c } = grayChroma(px, w, h);
-  const quads = findCards(g, w, h, 4, c);
+  const quads = findCards(g, w, h, 5, c);
   return { g, w, h, inner, quads };
 }
 
+// Ecken um den Mittelpunkt skalieren (Karte in einer Hülle: gefunden wird oft der Hüllenrand, die Karte ist 3–7 % kleiner)
+const scaleQuad = (q, f) => { const cx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, cy = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4; return q.map(([x, y]) => [cx + (x - cx) * f, cy + (y - cy) * f]); };
+
 function queriesFor(fr, region) {
-  const qs = [], src = [];
-  if (fr.quads.length) {
-    fr.quads.forEach((cq, n) => {
-      const list = n === 0 ? jitterQuads(cq.quad, 0.012) : [cq.quad];
-      for (const q of list) { qs.push(hashGray(warpGray(fr.g, fr.w, fr.h, q, W, H, region), region)); src.push(q); }
-    });
-    // auf dem Kopf liegende Karte
-    const f = flipQuad(fr.quads[0].quad); qs.push(hashGray(warpGray(fr.g, fr.w, fr.h, f, W, H, region), region)); src.push(f);
-  }
-  // Rückfall (und Absicherung): feste Ausschnitte im Rahmen wie bisher, aber weniger
+  const qs = [], src = [], edge = [];
+  const add = (q, isEdge) => { qs.push(hashGray(warpGray(fr.g, fr.w, fr.h, q, W, H, region), region)); src.push(q); edge.push(isEdge); };
+  fr.quads.forEach((cq, n) => {
+    if (n === 0) { for (const q of jitterQuads(cq.quad, 0.012)) add(q, true); add(scaleQuad(cq.quad, 0.955), true); add(scaleQuad(cq.quad, 0.925), true); }
+    else { add(cq.quad, true); add(scaleQuad(cq.quad, 0.95), true); }
+  });
+  if (fr.quads.length) add(flipQuad(fr.quads[0].quad), true); // auf dem Kopf liegende Karte
+  // Absicherung (z.B. dunkle Karte auf dunkler Unterlage, Rand nicht sichtbar): feste Ausschnitte im Rahmen
   const [ix, iy, iw, ih] = fr.inner;
-  const bx = boxes(iw, ih).filter((_, k) => fr.quads.length ? k % 9 === 4 : true); // mit Rand: nur die mittigen 3 Größen
-  for (const [x, y, bw, bh] of bx) {
-    const q = [[ix + x, iy + y], [ix + x + bw, iy + y], [ix + x + bw, iy + y + bh], [ix + x, iy + y + bh]];
-    qs.push(hashGray(cropGray(fr.g, fr.w, fr.h, [ix + x, iy + y, bw, bh], region), region)); src.push(q);
-  }
-  return { qs, src };
+  const bx = boxes(iw, ih).filter((_, k) => fr.quads.length ? k % 3 === 1 : true); // mit Rand: 9 statt 27
+  for (const [x, y, bw, bh] of bx) add([[ix + x, iy + y], [ix + x + bw, iy + y], [ix + x + bw, iy + y + bh], [ix + x, iy + y + bh]], false);
+  return { qs, src, edge };
 }
 
-// index: { hashes, n } ; searchFn optional (z.B. anderer Thread). Ergebnis: { top: [{i, d}], quad, byQuad }
 // Fingerabdrücke fast ohne Struktur (glatte Fläche, leere Tischplatte) passen zufällig zu schlichten Karten: weglassen
 const bitsOf = (q) => { let n = 0; for (let w = 0; w < WORDS; w++) n += popcount(q[w]); return n; };
 export function scanIndex(fr, index, region, k = 8) {
-  const all = queriesFor(fr, region), qs = [], src = [];
-  all.qs.forEach((q, n) => { const b = bitsOf(q); if (b >= 90 && b <= BITS - 90) { qs.push(q); src.push(all.src[n]); } });
+  const all = queriesFor(fr, region), qs = [], src = [], edge = [];
+  all.qs.forEach((q, n) => { const b = bitsOf(q); if (b >= 90 && b <= BITS - 90) { qs.push(q); src.push(all.src[n]); edge.push(all.edge[n]); } });
   if (!qs.length) return { top: [], quad: null };
   const coarse = search(index, qs, k);
   if (!coarse.length) return { top: [], quad: null };
@@ -71,7 +68,6 @@ export function scanIndex(fr, index, region, k = 8) {
     for (const q of fq) { let dd = 0; for (let w = 0; w < WORDS && dd < best; w++) dd += popcount(index.hashes[oo + w] ^ q[w]); if (dd < best) best = dd; }
     return { i, d: best };
   }).sort((a, b) => a.d - b.d);
-    // found: die beste Lage stammt vom gefundenen Kartenrand (nicht von den festen Ausschnitten)
-  const nFix = fr.quads.length ? 3 : 27;
-  return { top, quad, found: fr.quads.length > 0 && all.src.indexOf(quad) < all.qs.length - nFix };
+  // found: die beste Lage stammt vom gefundenen Kartenrand (nicht von den festen Ausschnitten)
+  return { top, quad, found: edge[bi] };
 }
