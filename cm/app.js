@@ -752,12 +752,12 @@ function liveTick() {
   // Die langsame Texterkennung läuft nur, wenn das Bild nichts Sicheres findet.
   // In der Android-App liest Googles Texterkennung in Sekundenbruchteilen: Text und Bild laufen dann gleichzeitig
   // (gilt für jede neue Karte, nicht nur die erste: needsMotion = aktuelle Karte schon erkannt)
-  if (!isNative() && bildReady(scanGame()) && !live.needsMotion && now - live.searchSince < 2500) return;
+  if (!isNative() && bildReady(scanGame()) && !live.needsMotion && now - live.searchSince < 2500 && !(live.lowTexAt > live.stableSince)) return;
   const stable = now - live.stableSince;
   if (live.needsMotion) return; // Karte ist erkannt und liegt still: nichts mehr lesen (früher alle 5 s erneut, kostete Tempo und Akku)
   if (stable < 400 && now - live.lastOcr < 2500) { if (!live.card && now - live.lastOcr > 1500) hint(t('live.hold')); return; }
   // Text ist nur Ersatz: läuft der Bildabgleich, höchstens alle 1,5 s lesen, damit er genug Rechenzeit behält
-  if (now - live.lastOcr < (!isNative() && bildReady(scanGame()) ? 1500 : 650)) return;
+  if (now - live.lastOcr < (!isNative() && bildReady(scanGame()) && !(live.lowTexAt > live.stableSince) ? 1500 : 650)) return;
   const best = live.best; live.best = null;
   if (!best) return;
   // nach zwei Fehlversuchen ein echtes Foto in voller Auflösung (wie bei „Foto“)
@@ -776,6 +776,7 @@ async function hashStep(r) {
     if (!m || !live.cam || live.sheet) return;
     live.lastM = m; live.lastMAt = performance.now(); // für Text + Bild
     if (m.found && m.quad) { live.quad = m.quad; live.quadAt = live.lastMAt; } // Kartenecken für die Texterkennung
+    live.lowTexAt = m.lowTex ? live.lastMAt : 0; // glatte Karte (z.B. Energie): Text sofort lesen
     const ok = m.d <= HASH_OK.d && m.gap >= HASH_OK.gap;
     const sure = m.d <= HASH_SURE.d && m.gap >= HASH_SURE.gap;
     // „Automatisch“ hat sich auf eine Kartenart festgelegt, aber vor der Kamera liegt eine Karte, die dort nicht passt:
@@ -827,8 +828,9 @@ function energyColor(canvas) {
   for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
   const n = d.length / 4; r /= n; gg /= n; b /= n;
   const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), l = (mx + mn) / 2, sat = mx ? (mx - mn) / mx : 0;
-  if (l < 55) return 'Darkness';
-  if (sat < 0.18) return 'Metal';
+  // Finsternis: dunkel, kaum Farbe. Metall: hellgrau/silbern. (vorher wurde dunkelgrau als Metall erkannt)
+  if (l < 75) return 'Darkness';
+  if (sat < 0.22) return l < 125 ? 'Darkness' : 'Metal';
   let h = mx === r ? ((gg - b) / (mx - mn)) % 6 : mx === gg ? (b - r) / (mx - mn) + 2 : (r - gg) / (mx - mn) + 4; h = (h * 60 + 360) % 360;
   if (h < 18 || h >= 340) return 'Fire';
   if (h < 42) return 'Fighting';
@@ -838,13 +840,15 @@ function energyColor(canvas) {
   if (h < 300) return 'Psychic';
   return 'Fairy';
 }
+const energyCache = {};
 async function energyFallback(r, canvas) {
   const g = settings.game; // feste Kartenart (bei „Automatisch“ immer prüfen)
   if ((g && g !== 'auto' && g !== 'pokemon') || !/energ(ie|y)/i.test(r.ocrText || '') || r.candidates[0]?.score >= 0.9) return;
   const w = (r.ocrText.match(/(feuer|fire|wasser|water|pflanzen?|grass|elektro|lightning|psycho|psychic|kampf|fighting|finsternis|darkness|metall|metal|fee|fairy)[\s-]*energ/i) || [])[1];
   const type = w ? ENERGY_WORDS[w.toLowerCase()] : energyColor(canvas);
-  const c = await searchByName(type + ' Energy', 'pokemon').catch(() => []);
-  const hit = c.find((x) => /energ/i.test(x.card.nameEn || x.card.name));
+  // Ergebnis je Typ merken: ab der zweiten Energie dieses Typs ohne Netzabfrage
+  if (!energyCache[type]) { energyCache[type] = searchByName(type + ' Energy', 'pokemon').then((c) => c.find((x) => /energ/i.test(x.card.nameEn || x.card.name)) || null).catch(() => null); energyCache[type].then((h) => { if (!h) delete energyCache[type]; }); }
+  const hit = await energyCache[type];
   if (hit) r.candidates = [{ card: hit.card, score: 0.95 }, ...r.candidates];
 }
 

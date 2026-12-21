@@ -630,9 +630,10 @@ export async function matchImage(src, r, game) {
   }
   const rest = games.filter((g) => !inWorker.includes(g));
   if (rest.length) { const fr = prepareFrame(px, sw, sh, inner); for (const g of rest) out[g] = scanIndex(fr, bildIdx[g].ix, regions[g]); }
-  const res = [];
+  const res = []; let lowTex = null;
   for (const g of games) {
     const ix = bildIdx[g].ix, o = out[g]; const top = o?.top || [];
+    if (o?.lowTex) lowTex = { quad: o.quad ? o.quad.map(([x, y]) => [ex + x / k, ey + y / k]) : null };
     const b = top[0]; if (!b) continue;
     const name = ix.names[ix.ni[b.i]];
     const other = top.find((x) => ix.names[ix.ni[x.i]] !== name);
@@ -640,7 +641,9 @@ export async function matchImage(src, r, game) {
       cands: top.slice(0, 10).map((x) => ({ id: ix.ids[x.i], name: ix.names[ix.ni[x.i]], d: x.d })),
       found: !!o.found, quad: o.quad ? o.quad.map(([x, y]) => [ex + x / k, ey + y / k]) : null });
   }
-  if (!res.length) return null;
+  // nur glatte Karte gefunden: kein Treffer, aber Hinweis für die Texterkennung
+  if (!res.length) return lowTex ? { lowTex: true, found: !!lowTex.quad, quad: lowTex.quad, d: 999, gap: 0 } : null;
+  if (lowTex) res.forEach((x) => { x.lowTex = true; });
   res.sort((a, b) => a.d - b.d);
   const best = res[0];
   if (res[1]) best.gap = Math.min(best.gap, res[1].d - best.d);

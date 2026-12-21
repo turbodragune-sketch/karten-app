@@ -54,7 +54,10 @@ const bitsOf = (q) => { let n = 0; for (let w = 0; w < WORDS; w++) n += popcount
 export function scanIndex(fr, index, region, k = 8) {
   const all = queriesFor(fr, region), qs = [], src = [], edge = [];
   all.qs.forEach((q, n) => { const b = bitsOf(q); if (b >= 90 && b <= BITS - 90) { qs.push(q); src.push(all.src[n]); edge.push(all.edge[n]); } });
-  if (!qs.length) return { top: [], quad: null };
+  // Karte mit Rand gefunden, aber fast ohne Bildstruktur (z.B. Basis-Energie: großes Symbol auf glatter Fläche).
+  // Dann gleich die Texterkennung ranlassen, statt zu warten (lowTex).
+  const lowTex = fr.quads.length > 0 && bitsOf(all.qs[0]) < 90 || (fr.quads.length > 0 && bitsOf(all.qs[0]) > BITS - 90);
+  if (!qs.length) return { top: [], quad: lowTex ? fr.quads[0].quad : null, found: lowTex, lowTex };
   const coarse = search(index, qs, k);
   if (!coarse.length) return { top: [], quad: null };
   // welche Lage passt am besten zum besten Kandidaten?
@@ -69,5 +72,5 @@ export function scanIndex(fr, index, region, k = 8) {
     return { i, d: best };
   }).sort((a, b) => a.d - b.d);
   // found: die beste Lage stammt vom gefundenen Kartenrand (nicht von den festen Ausschnitten)
-  return { top, quad, found: edge[bi] };
+  return { top, quad, found: edge[bi], lowTex };
 }
