@@ -209,9 +209,9 @@ const CODE_LANG = { EN: 'en', E: 'en', DE: 'de', G: 'de', FR: 'fr', F: 'fr', IT:
 export function detectLanguage(text, game, names = {}) {
   const raw = String(text || '');
   // 1) Sprachkürzel im Druckcode (sehr sicher)
-  const mtg = raw.match(/\b[A-Z0-9]{3,5}\s?[•·*]\s?(EN|DE|FR|IT|ES|PT|JA)\b/);
+  const mtg = raw.match(/\b[A-Z0-9]{3,5}\s?[•·*°+«»-]\s?(EN|DE|FR|IT|ES|PT|JA)\b/);
   if (mtg) return { lang: CODE_LANG[mtg[1]], sure: true };
-  const lor = raw.match(/\b\d{1,3}\s?\/\s?\d{3}\s?[•·*]\s?(EN|DE|FR|IT|JA)\b/);
+  const lor = raw.match(/\b\d{1,3}\s?\/\s?\d{3}\s?[•·*°+«»-]?\s?(EN|DE|FR|IT|JA)\b/);
   if (lor) return { lang: CODE_LANG[lor[1]], sure: true };
   if (game === 'yugioh') {
     const y = raw.match(/\b[A-Z0-9]{2,5}-(EN|DE|FR|IT|SP|PT|JP|KR|E|G|F|I|S|P)\d{3}\b/);
@@ -224,8 +224,9 @@ export function detectLanguage(text, game, names = {}) {
   const score = {};
   for (const [l, rs] of Object.entries(LANG_WORDS)) score[l] = rs.reduce((s, r) => s + (r.test(n) ? 1 : 0), 0);
   // 2) Kartenname: steht oben der deutsche oder der englische Name?
-  const top = raw.split('\n').slice(0, 4).join(' ');
-  const has = (name) => name && name.length >= 3 && (norm(top).includes(norm(name)) || top.split(/\s{2,}|\n/).some((x) => sim(x, name) >= 0.85));
+  // Name steht oben; bei gesammeltem Text mehrerer Versuche in jeder gelesenen Zeile suchen
+  const lines = raw.split('\n').map((x) => x.trim()).filter((x) => x.length >= 3);
+  const has = (name) => name && name.length >= 3 && (n.includes(norm(name)) || lines.some((x) => sim(x.replace(/\b(KP|HP|PV|PS)\s?\d.*$/i, ''), name) >= 0.85));
   if (names.de && names.en && norm(names.de) !== norm(names.en)) {
     if (has(names.de) && !has(names.en)) score.de += 2;
     if (has(names.en) && !has(names.de)) score.en += 2;

@@ -323,6 +323,23 @@ async function setCardLang(card, lang, by) {
   if (current?.card === card) { renderHeading(); renderPriceTag(); renderProfile(); if (current.id) saveCurrent(true); }
 }
 // Nach dem Bildtreffer: kurz Name und Fußzeile lesen, nur um die Sprache festzustellen
+function applyDetectedLang(card, text) {
+  if (!card || card._langBy === 'hand') return;
+  card._langText = ((card._langText || '') + '\n' + (text || '')).slice(-4000);
+  const dl = detectLanguage(card._langText, card.game, langNames(card));
+  if (dl) setCardLang(card, dl.lang, 'scan');
+}
+// Nur für die Sprache: Name und Fußzeile kurz lesen (bis zu 4 weitere Versuche aus der Kameraschleife)
+async function langRead(card) {
+  const canvas = cardCanvas(); if (!canvas) { card._langAt = performance.now(); return; }
+  live.busy = true; live.lastOcr = performance.now();
+  card._langTries = (card._langTries || 0) + 1; card._langAt = performance.now();
+  try {
+    const r = await recognizeFree(canvas, { game: card.game, fast: true, sharpen: true });
+    if (live.card === card) applyDetectedLang(card, r.ocrText);
+  } catch (e) { console.warn('Sprache', e); }
+  finally { live.busy = false; }
+}
 async function readLang(card) {
   await new Promise((res) => setTimeout(res, 200));
   if (live.card !== card || !live.cam || live.sheet || live.busy) return;
@@ -330,10 +347,9 @@ async function readLang(card) {
   if (!canvas) return;
   live.busy = true; live.lastOcr = performance.now();
   try {
+    card._langTries = (card._langTries || 0) + 1; card._langAt = performance.now();
     const r = await recognizeFree(canvas, { game: card.game, fast: true, sharpen: true });
-    if (live.card !== card || card._langBy === 'hand') return;
-    const dl = detectLanguage(r.ocrText, card.game, langNames(card));
-    if (dl) setCardLang(card, dl.lang, 'scan');
+    if (live.card === card) applyDetectedLang(card, r.ocrText);
   } catch (e) { console.warn('Sprache', e); }
   finally { live.busy = false; }
 }
@@ -688,6 +704,8 @@ function liveTick() {
   // Bildabgleich: sehr schnell, läuft öfter als die Texterkennung
   if (!live.hashBusy && !live.needsMotion && now - (live.lastHash || 0) > 220 && now - live.stableSince > 150) hashStep(r);
   if (live.busy) return;
+  // Sprache noch unbekannt: bis zu 4 weitere kurze Leseversuche, solange die Karte ruhig liegt
+  if (live.card?._hid && live.card.game && !live.card.language && (live.card._langTries || 0) < 4 && !live.sheet && now - (live.card._langAt || 0) > 1200 && now - live.stableSince > 300) { langRead(live.card); return; }
   // Bild zuerst: Solange der Bild-Index geladen ist, bekommt der Bildabgleich 2,5 s Vorsprung.
   // Die langsame Texterkennung läuft nur, wenn das Bild nichts Sicheres findet.
   // In der Android-App liest Googles Texterkennung in Sekundenbruchteilen: Text und Bild laufen dann gleichzeitig
@@ -723,7 +741,7 @@ async function hashStep(r) {
   } catch (e) { console.warn('Bildabgleich', e); }
   finally { live.hashBusy = false; }
 }
-async function showFromHash(m, hk, method = 'bild') {
+async function showFromHash(m, hk, method = 'bild', ocrText = '') {
   navigator.vibrate?.(25);
   live.okAt = Date.now(); live.needsMotion = true; live.fails = 0; live.refine = null;
   liveUi.guide.classList.add('ok'); hint('');
@@ -738,7 +756,7 @@ async function showFromHash(m, hk, method = 'bild') {
   const card = full ? { ...full, confidence: Math.max(0, Math.min(1, 1 - m.d / 256)), condition: null } : quickCard;
   card._hid = hk; card._key = [card.game, card.name, card.setCode, card.number].join('|');
   // Das Bild verrät die Sprache nicht: erst die Texterkennung legt sie fest
-  if (full) { card._fetchLang = full.language; card.language = null; card._langBy = null; card._enName = m.name; }
+  if (full) { card._fetchLang = full.language; card.language = null; card._langBy = null; card._enName = m.name; card._langText = ''; card._langAt = performance.now(); if (ocrText) applyDetectedLang(card, ocrText); }
   live.card = card; live.lastKey = card._key;
   if (full) readLang(card);
   // andere Drucke mit gleichem Bild als Auswahl im Datenblatt
@@ -802,7 +820,7 @@ async function textPlusImage(r) {
   if (!pick || !live.cam || live.sheet) return false;
   const hk = m.game + '|' + pick.id;
   if (live.card?._hid === hk) { live.okAt = Date.now(); live.needsMotion = true; return true; }
-  showFromHash({ game: m.game, id: pick.id, name: pick.name, d: pick.d, gap: 0, alts: m.cands.filter((c) => c.name === pick.name && c.id !== pick.id).slice(0, 6).map((c) => c.id) }, hk, 'textbild');
+  showFromHash({ game: m.game, id: pick.id, name: pick.name, d: pick.d, gap: 0, alts: m.cands.filter((c) => c.name === pick.name && c.id !== pick.id).slice(0, 6).map((c) => c.id) }, hk, 'textbild', r.ocrText);
   return true;
 }
 
