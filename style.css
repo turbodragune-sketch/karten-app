@@ -178,3 +178,8 @@ button.chip::after{content:" ▾";opacity:.8}
 .btn.wide{width:100%;font-size:17px}
 #profile:not(:has(.sheet-head)) .sheet-foot{position:static;background:none}
 .sheet-head .round{margin-left:auto}
+
+/* Sprache der Karte (Datenblatt) */
+.cardlang { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; margin: .4rem 0; }
+.cardlang label { display: flex; align-items: center; gap: .5rem; font-weight: 600; }
+.cardlang select { min-height: 44px; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; background: var(--paper); color: var(--ink); font-size: 16px; }
