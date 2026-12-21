@@ -45,6 +45,7 @@
         <button type="button" id="priceTag" class="price-tag" hidden data-i18n-title="live.tapPrice">
           <span id="priceValue" class="pv">–</span>
           <span id="priceLabel" class="pl"></span>
+          <span id="priceColl" class="pcoll" hidden></span>
         </button>
         <div class="live-bar top-bar" id="liveTop" hidden>
           <button type="button" class="round" id="liveClose" data-i18n-aria="live.close"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
@@ -102,6 +103,8 @@
         <legend data-i18n="set.price">Angezeigter Preis beim Scan</legend>
         <div id="modeSwitch2" class="mode-switch"></div>
       </fieldset>
+      <label class="chk"><input id="autoColl" type="checkbox"> <span data-i18n="set.autoColl">Gescannte Karten automatisch in die Sammlung</span></label>
+      <small class="muted" data-i18n="set.autoCollHelp"></small>
       <label><span data-i18n="set.engine">Erkennung</span>
         <select id="engine">
           <option value="free" data-i18n="set.engFree"></option>

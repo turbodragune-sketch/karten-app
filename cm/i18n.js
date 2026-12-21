@@ -69,7 +69,7 @@ const de = {
   'p.ebay': 'eBay (verkaufte Angebote)', 'p.db': 'Kartendatenbank', 'p.foil': 'Foil',
 
   'coll.title': 'Meine Sammlung', 'coll.search': 'In der Sammlung suchen', 'coll.sum': '{n} Karten · Wert ({m}): {v}',
-  'coll.noHits': 'Keine Treffer.', 'coll.empty': 'Noch keine Karten gespeichert. Scanne eine Karte und tippe auf „Zur Sammlung hinzufügen“.',
+  'coll.noHits': 'Keine Treffer.', 'coll.empty': 'Noch keine Karten gespeichert. Gescannte Karten landen automatisch hier.',
 
   'set.title': 'Einstellungen', 'set.lang': 'Sprache', 'set.game': 'Kartenart beim Scannen',
   'set.engine': 'Erkennung', 'set.engFree': 'Kostenlos: Texterkennung auf dem Gerät (Standard)', 'set.engGemini': 'Google Gemini, Gratis-Kontingent (optional)', 'set.engClaude': 'Claude (kostenpflichtig, optional)',
@@ -77,6 +77,8 @@ const de = {
   'set.gKey': 'Gemini-API-Schlüssel', 'set.gKeyHelp': 'Kostenlos unter aistudio.google.com („Get API key“). Gratis-Kontingent mit Tageslimit; Google darf Anfragen im Gratis-Tarif auswerten. Der Schlüssel bleibt in diesem Browser.',
   'set.gModel': 'Gemini-Modell', 'set.cKey': 'Claude-API-Schlüssel', 'set.cKeyHelp': 'Kostenpflichtig (console.anthropic.com), grob 1 bis 3 Cent pro Scan.', 'set.model': 'Modell',
   'set.mSonnet': 'Claude Sonnet 5.5', 'set.mHaiku': 'Claude Haiku 5.5 (günstiger)', 'set.mOpus': 'Claude Opus 5.5 (genauer)',
+  'set.autoColl': 'Gescannte Karten automatisch in die Sammlung', 'set.autoCollHelp': 'Doppelte Karten erscheinen einmal mit Anzahl. Dieselbe Karte zählt erst wieder, wenn du sie aus dem Bild nimmst und neu hinlegst.',
+  'coll.kinds': '{k} verschiedene', 'coll.qty': '{n}× in der Sammlung', 'coll.inColl': '✓ {n}× in Sammlung', 'coll.each': 'je Stück', 'coll.more': 'Eine mehr', 'coll.less': 'Eine weniger',
   'set.price': 'Angezeigter Preis beim Scan', 'set.save': 'Speichern', 'set.test': 'Schlüssel testen', 'set.saved': 'Gespeichert.', 'set.saveErr': 'Konnte nicht speichern (Browser-Speicher gesperrt).',
   'set.noKey': 'Die kostenlose Erkennung braucht keinen Schlüssel.', 'set.testing': 'Teste …', 'set.keyOk': 'Schlüssel funktioniert.', 'set.onboarding': 'Startmenü erneut zeigen',
   'set.about': 'Wie die App arbeitet',
@@ -161,7 +163,7 @@ const en = {
   'p.ebay': 'eBay (sold listings)', 'p.db': 'Card database', 'p.foil': 'Foil',
 
   'coll.title': 'My collection', 'coll.search': 'Search the collection', 'coll.sum': '{n} cards · Value ({m}): {v}',
-  'coll.noHits': 'No matches.', 'coll.empty': 'No cards saved yet. Scan a card and tap “Add to collection”.',
+  'coll.noHits': 'No matches.', 'coll.empty': 'No cards saved yet. Scanned cards land here automatically.',
 
   'set.title': 'Settings', 'set.lang': 'Language', 'set.game': 'Card game when scanning',
   'set.engine': 'Recognition', 'set.engFree': 'Free: text recognition on the device (default)', 'set.engGemini': 'Google Gemini, free tier (optional)', 'set.engClaude': 'Claude (paid, optional)',
@@ -169,6 +171,8 @@ const en = {
   'set.gKey': 'Gemini API key', 'set.gKeyHelp': 'Free at aistudio.google.com (“Get API key”). Free tier with a daily limit; Google may use free-tier requests. The key stays in this browser.',
   'set.gModel': 'Gemini model', 'set.cKey': 'Claude API key', 'set.cKeyHelp': 'Paid (console.anthropic.com), roughly 1 to 3 cents per scan.', 'set.model': 'Model',
   'set.mSonnet': 'Claude Sonnet 5.5', 'set.mHaiku': 'Claude Haiku 5.5 (cheaper)', 'set.mOpus': 'Claude Opus 5.5 (more accurate)',
+  'set.autoColl': 'Add scanned cards to the collection automatically', 'set.autoCollHelp': 'Duplicates appear once with a count. The same card counts again only after you take it out of view and put it back.',
+  'coll.kinds': '{k} different', 'coll.qty': '{n}× in collection', 'coll.inColl': '✓ {n}× in collection', 'coll.each': 'each', 'coll.more': 'One more', 'coll.less': 'One less',
   'set.price': 'Price shown while scanning', 'set.save': 'Save', 'set.test': 'Test key', 'set.saved': 'Saved.', 'set.saveErr': 'Could not save (browser storage blocked).',
   'set.noKey': 'Free recognition does not need a key.', 'set.testing': 'Testing …', 'set.keyOk': 'Key works.', 'set.onboarding': 'Show start menu again',
   'set.about': 'How the app works',
