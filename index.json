@@ -1,0 +1,26 @@
+{
+ "v": 1,
+ "updatedAt": "2026-12-26T03:24:44.923Z",
+ "games": {
+  "pokemon": {
+   "label": "Pokémon",
+   "cards": 23919,
+   "sets": 217
+  },
+  "mtg": {
+   "label": "Magic: The Gathering",
+   "cards": 54515,
+   "sets": 829
+  },
+  "lorcana": {
+   "label": "Disney Lorcana",
+   "cards": 3801,
+   "sets": 20
+  },
+  "onepiece": {
+   "label": "One Piece Card Game",
+   "cards": 7452,
+   "sets": 89
+  }
+ }
+}
